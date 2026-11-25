@@ -1309,7 +1309,7 @@ async function drawReport(from,to,hideBreakage,hideZero){
       rd.outs.map(function(o){return [dateLabel(o.date),matName(o.m),fmt(num(o.qty)),o.note||''];}));
   }
   need(190);y+=50;
-  [['مدير المصنع',W-M-190],['مسؤول الجودة',M+190]].forEach(function(sg){
+  [['مدير المعمل',W/2]].forEach(function(sg){
     ctx.fillStyle='#8a8a86';ctx.fillRect(sg[1]-190,y+70,380,2);
     txt(sg[0],sg[1],y+104,{w:600,s:26,a:'center'});
     txt('الاسم والتوقيع',sg[1],y+138,{s:21,c:MUTE,a:'center'});
@@ -1401,7 +1401,7 @@ function planView(){
     '<div class="grid2"><label class="field"><span>أريد تغطية (يوم)</span><input inputmode="numeric" data-bind="plan.days" value="'+esc(P.days)+'" autocomplete="off"></label>'+
     '<label class="field"><span>بحث عن مادة</span><input data-bind="plan.q" value="'+esc(P.q)+'" placeholder="اسم المادة" autocomplete="off"></label></div>'+
     '<div class="chips">'+[['all','كل المواد'],['planned','المحددة في الخطة'],['short','تحتاج توريد / تنفد قريبًا']].map(function(c){return '<button class="chip" data-act="planF" data-id="'+c[0]+'" aria-pressed="'+(P.f===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>'+
-    '<div class="btns"><button class="btn" data-act="planFill">تعبئة من متوسط استهلاكي الفعلي (آخر 7 أيام)</button><button class="btn" data-act="planClear">مسح الخطة</button><button class="btn primary" data-act="planPdf">تنزيل الخطة PDF</button></div></div>'+
+    '<div class="btns"><button class="btn primary" data-act="planPdf">تنزيل الخطة PDF</button></div></div>'+
     '<div id="plan-sum">'+planSummaryHtml(S)+'</div>'+
     '<div class="panel"><div id="plan-list">';
   state.data.materials.slice().sort(byName).forEach(function(m){
@@ -1502,7 +1502,7 @@ async function drawPlanPdf(R){
       toBuy.map(function(r){return [{t:r.m.name,b:true},{t:f3(r3(r.c.need)),b:true,c:BAD},f3(Math.round(r.c.need)/1000)];}));
   }
   need(190);y+=50;
-  [['مدير المصنع',W-M-190],['مسؤول الجودة',M+190]].forEach(function(sg){
+  [['مدير المعمل',W/2]].forEach(function(sg){
     ctx.fillStyle='#8a8a86';ctx.fillRect(sg[1]-190,y+70,380,2);
     txt(sg[0],sg[1],y+104,{w:600,s:26,a:'center'});
     txt('الاسم والتوقيع',sg[1],y+138,{s:21,c:MUTE,a:'center'});
@@ -1672,7 +1672,7 @@ async function drawMatPdf(L,from,to){
       }));
   }else{need(60);txt('لا توجد حركات لهذه المادة في هذه الفترة.',W-M,y+20,{c:MUTE});y+=60;}
   need(190);y+=50;
-  [['مدير المصنع',W-M-190],['مسؤول الجودة',M+190]].forEach(function(sg){
+  [['مدير المعمل',W/2]].forEach(function(sg){
     ctx.fillStyle='#8a8a86';ctx.fillRect(sg[1]-190,y+70,380,2);
     txt(sg[0],sg[1],y+104,{w:600,s:26,a:'center'});
     txt('الاسم والتوقيع',sg[1],y+138,{s:21,c:MUTE,a:'center'});
