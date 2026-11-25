@@ -86,6 +86,11 @@ textarea::placeholder{color:var(--muted);opacity:.8}
 
 .mrow{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;width:100%;text-align:start;background:none;border:0;border-bottom:1px solid var(--line);padding:12px 16px;cursor:pointer}
 .mrow:last-child{border-bottom:0}
+.prow{display:grid;grid-template-columns:1fr 120px;gap:6px 12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.prow:last-child{border-bottom:0}
+.res{grid-column:1/-1;font-size:13px;color:var(--muted)}
+.res.bad{color:var(--bad);font-weight:600}.res.warn{color:var(--warn);font-weight:600}.res.ok{color:var(--ok);font-weight:600}
+.prow .res{min-height:0}
 .mrow:hover{background:var(--surface2)}
 .mname{font-weight:600}
 .sub{font-size:13px;color:var(--muted)}
@@ -184,7 +189,7 @@ td.after.ok{font-weight:600}
 document.documentElement.lang='ar';
 document.documentElement.dir='rtl';
 
-var TABS=[['stock','المخزون'],['close','إغلاق اليوم'],['mf','التصنيع'],['recv','الوارد'],['recipes','الخلطات'],['bags','الأكياس'],['matrep','تقرير مادة'],['log','السجل']];
+var TABS=[['stock','المخزون'],['close','إغلاق اليوم'],['mf','التصنيع'],['recv','الوارد'],['recipes','الخلطات'],['bags','الأكياس'],['plan','خطة الاستهلاك'],['matrep','تقرير مادة'],['log','السجل']];
 var COLL=['materials','recipes','moves','bags'];
 var BAGC=[['y','أصفر'],['g','أخضر'],['r','أحمر'],['b','أزرق'],['w','أبيض'],['o','برتقالي'],['p','بنفسجي'],['n','بني'],['k','أسود'],['s','رمادي'],['pk','وردي']];
 var $app=document.getElementById('app');
@@ -352,7 +357,7 @@ var state={
   data:{materials:[],recipes:[],moves:[],bags:[]},
   draft:newDraft(),recv:newRecv(),matEdit:null,recEdit:null,bagEdit:null,bagRecv:newBagRecv(),
   confirm:null,logFilter:'all',logLimit:60,busy:false,imp:null,
-  rep:{from:todayStr(),to:todayStr(),pdf:null,msg:'',hideBreakage:false,hideZero:false},mf:newMf(),mr:newMr(),mx:{from:'',to:'',r:'',n:''}
+  rep:{from:todayStr(),to:todayStr(),pdf:null,msg:'',hideBreakage:false,hideZero:false},mf:newMf(),mr:newMr(),plan:newPlan(),mx:{from:'',to:'',r:'',n:''}
 };
 try{var t0=localStorage.getItem('fs.tab');if(t0&&TABS.some(function(x){return x[0]===t0;}))state.tab=t0;}catch(e){}
 
@@ -992,7 +997,7 @@ function logView(){
   return h;
 }
 
-var views={stock:stockView,close:closeView,mf:mfView,recv:recvView,recipes:recipesView,bags:bagsView,matrep:matRepView,log:logView};
+var views={stock:stockView,close:closeView,mf:mfView,recv:recvView,recipes:recipesView,bags:bagsView,matrep:matRepView,plan:planView,log:logView};
 
 /* ---------- render ---------- */
 var pending=false;
@@ -1347,6 +1352,186 @@ async function saveReport(){
   try{await dl.save({filename:r.pdf.name,data:r.pdf.blob});toast('تم حفظ ملف التقرير.');}
   catch(e){if(!e||e.code!=='declined')toast('تعذر حفظ الملف.','bad');}
 }
+
+/* ---------- daily consumption plan ---------- */
+var PLAN_KEY='materials-plan-v1';
+function newPlan(){
+  var p={daily:{},days:'30',q:'',f:'all'};
+  try{var s=JSON.parse(localStorage.getItem(PLAN_KEY)||'null');if(s){if(s.daily&&typeof s.daily==='object')p.daily=s.daily;if(s.days)p.days=String(s.days);}}catch(e){}
+  return p;
+}
+function planSave(){try{localStorage.setItem(PLAN_KEY,JSON.stringify({daily:state.plan.daily,days:state.plan.days}));}catch(e){}}
+function planNum(v){return num(String(v==null?'':v).replace(/[٠-٩]/g,function(c){return c.charCodeAt(0)-0x660;}).replace(/٫/g,'.'))||0;}
+function planCalc(S,m){
+  var P=state.plan,s=S.get(m.id)||{bal:0,daily:0},bal=s.bal,d=planNum(P.daily[m.id]),T=Math.floor(planNum(P.days))||0;
+  var o={bal:bal,d:d,T:T,days:null,end:'',need:0,k:'',txt:''};
+  if(!(d>0))return o;
+  if(bal<=0){o.k='bad';o.days=0;o.need=T>0?d*T-Math.max(bal,0):0;o.txt='لا يكفي: الرصيد '+(bal<0?'سالب':'نفد')+(T>0?' · ينقص '+fmt(r3(d*T-bal))+' كغ لتغطية '+T+' يوم':'');return o;}
+  o.days=bal/d;
+  var dt=new Date();dt.setDate(dt.getDate()+Math.floor(o.days));
+  o.end=fD(dt.getFullYear()+'-'+pad(dt.getMonth()+1)+'-'+pad(dt.getDate()));
+  o.need=T>0?Math.max(0,d*T-bal):0;
+  o.k=T>0?(o.days>=T?'ok':(o.days<7?'bad':'warn')):(o.days<7?'bad':'ok');
+  o.txt='تكفي '+fmtDays(o.days)+' يوم · حتى '+o.end+(T>0?(o.need>0?' · ينقص '+fmt(r3(o.need))+' كغ لتغطية '+T+' يوم':' · تغطي '+T+' يوم ✓'):'');
+  return o;
+}
+function planSummaryHtml(S){
+  var P=state.plan,rows=[],T=Math.floor(planNum(P.days))||0;
+  state.data.materials.forEach(function(m){var c=planCalc(S,m);if(c.d>0)rows.push({m:m,c:c});});
+  if(!rows.length)return '<p class="hint">اكتب الاستهلاك اليومي (كغ) أمام أي مادة، وسيحسب لك الموقع فورًا كم يومًا تكفي.</p>';
+  var first=rows.slice().sort(function(a,b){return (a.c.days||0)-(b.c.days||0);})[0];
+  var tot=0,short=0,shortKg=0;rows.forEach(function(r){tot+=r.c.d;if(r.c.need>0){short++;shortKg+=r.c.need;}});
+  var h='<div class="kpis" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
+    '<div class="panel" style="margin:0"><div><div class="hint">مواد في الخطة</div><div><b>'+rows.length+'</b> مادة · إجمالي يومي <b dir="ltr">'+fmt(r3(tot))+'</b> كغ</div></div></div>'+
+    '<div class="panel" style="margin:0"><div><div class="hint">أول مادة تنفد</div><div><b>'+esc(first.m.name)+'</b></div><div class="res '+first.c.k+'" style="grid-column:auto">'+(first.c.days>0?'بعد '+fmtDays(first.c.days)+' يوم ('+first.c.end+')':'نفدت الآن')+'</div></div></div>';
+  if(T>0)h+='<div class="panel" style="margin:0;grid-column:1/-1"><div><div class="hint">لتغطية '+T+' يوم</div><div>'+(short?'<b>'+short+'</b> مادة تحتاج توريد · إجمالي النقص <b dir="ltr">'+fmt(r3(shortKg))+'</b> كغ':'<span class="res ok" style="grid-column:auto">كل المواد في الخطة تكفي ✓</span>')+'</div></div></div>';
+  return h+'</div>';
+}
+function planRowVisible(m,c){
+  var P=state.plan,q=P.q.trim();
+  if(q&&m.name.indexOf(q)<0)return false;
+  if(P.f==='planned')return c.d>0;
+  if(P.f==='short')return c.d>0&&(c.k==='bad'||c.k==='warn'||c.need>0);
+  return true;
+}
+function planView(){
+  var S=calcStock(),P=state.plan,h='<div class="head"><h2>خطة الاستهلاك اليومي</h2></div>';
+  if(!state.data.materials.length)return h+'<div class="panel"><p>أضف المواد الخام أولاً من تبويب المخزون.</p></div>';
+  h+='<div class="panel"><p class="hint">اكتب كم تريد استهلاك كل مادة يوميًا (بالكغ)، ويحسب الموقع تلقائيًا كم يومًا تكفي من الرصيد الحالي، وتاريخ نفادها، وما ينقصك لتغطية عدد أيام تحدده.</p>'+
+    '<div class="grid2"><label class="field"><span>أريد تغطية (يوم)</span><input inputmode="numeric" data-bind="plan.days" value="'+esc(P.days)+'" autocomplete="off"></label>'+
+    '<label class="field"><span>بحث عن مادة</span><input data-bind="plan.q" value="'+esc(P.q)+'" placeholder="اسم المادة" autocomplete="off"></label></div>'+
+    '<div class="chips">'+[['all','كل المواد'],['planned','المحددة في الخطة'],['short','تحتاج توريد / تنفد قريبًا']].map(function(c){return '<button class="chip" data-act="planF" data-id="'+c[0]+'" aria-pressed="'+(P.f===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>'+
+    '<div class="btns"><button class="btn" data-act="planFill">تعبئة من متوسط استهلاكي الفعلي (آخر 7 أيام)</button><button class="btn" data-act="planClear">مسح الخطة</button><button class="btn primary" data-act="planPdf">تنزيل الخطة PDF</button></div></div>'+
+    '<div id="plan-sum">'+planSummaryHtml(S)+'</div>'+
+    '<div class="panel"><div id="plan-list">';
+  state.data.materials.slice().sort(byName).forEach(function(m){
+    var c=planCalc(S,m),vis=planRowVisible(m,c);
+    h+='<div class="prow" id="prow-'+esc(m.id)+'" data-name="'+esc(m.name)+'"'+(vis?'':' style="display:none"')+'><div><b>'+esc(m.name)+'</b><div class="sub">الرصيد: <span dir="ltr">'+fmt(c.bal)+'</span> كغ'+(S.get(m.id)&&S.get(m.id).daily>0?' · متوسطك الفعلي '+fmt(r3(S.get(m.id).daily))+' كغ/يوم':'')+'</div></div>'+
+      '<input inputmode="decimal" dir="ltr" style="text-align:center" placeholder="كغ/يوم" aria-label="الاستهلاك اليومي لـ '+esc(m.name)+'" data-bind="plan.in" data-pid="'+esc(m.id)+'" value="'+esc(P.daily[m.id]||'')+'" autocomplete="off">'+
+      '<div class="res '+c.k+'" id="pres-'+esc(m.id)+'">'+esc(c.txt)+'</div></div>';
+  });
+  return h+'</div><p class="hint" id="plan-none" style="display:none">لا توجد مواد مطابقة.</p></div>';
+}
+function planRefresh(only){
+  var S=calcStock(),sum=document.getElementById('plan-sum');if(sum)sum.innerHTML=planSummaryHtml(S);
+  var shown=0;
+  state.data.materials.forEach(function(m){
+    var row=document.getElementById('prow-'+m.id);if(!row)return;
+    var c=planCalc(S,m),r=document.getElementById('pres-'+m.id);
+    if(r){r.className='res '+c.k;r.textContent=c.txt;}
+    if(only===m.id){if(row.style.display!=='none')shown++;}
+    else{var v=planRowVisible(m,c);row.style.display=v?'':'none';if(v)shown++;}
+  });
+  var none=document.getElementById('plan-none');if(none)none.style.display=shown?'none':'';
+}
+function planInput(t){
+  var id=t.dataset.pid,v=t.value;
+  if(v.trim()==='')delete state.plan.daily[id];else state.plan.daily[id]=v;
+  planSave();planRefresh(id);
+}
+function planFill(){
+  var S=calcStock(),n=0;
+  state.data.materials.forEach(function(m){var s=S.get(m.id);if(s&&s.daily>0){state.plan.daily[m.id]=String(Math.round(s.daily*10)/10);n++;}});
+  planSave();render();toast(n?'تمت التعبئة لـ '+n+' مادة من متوسط آخر 7 أيام.':'لا يوجد استهلاك مسجل في آخر 7 أيام.');
+}
+async function drawPlanPdf(R){
+  try{await Promise.all([document.fonts.load('500 26px "IBM Plex Sans Arabic"','مخزون'),document.fonts.load('600 26px "IBM Plex Sans Arabic"','مخزون'),document.fonts.load('700 44px "Noto Kufi Arabic"','خطة')]);}catch(e){}
+  var W=1240,H=1754,M=80,CW=W-2*M,pages=[],ctx,y;
+  var F='"IBM Plex Sans Arabic","Segoe UI",Tahoma,sans-serif',FD='"Noto Kufi Arabic","IBM Plex Sans Arabic",Tahoma,sans-serif';
+  var INK='#1c1c1b',MUTE='#5b5b58',DARK='#2b2b2a',ORANGE='#f79939',LINE='#dcdcd8',BAD='#b02a22',OK='#1b7a3d';
+  var logoImg=await loadImg(LOGO),footImg=await loadImg(FOOT),LIM=H-M-50-120;
+  function newPage(){
+    var cv=document.createElement('canvas');cv.width=W;cv.height=H;
+    ctx=cv.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,W,H);ctx.textBaseline='middle';
+    pages.push({cv:cv,ctx:ctx});
+    var lw=CW,lh=lw*logoImg.height/logoImg.width;
+    ctx.drawImage(logoImg,M,50,lw,lh);ctx.fillStyle=ORANGE;ctx.fillRect(M,50+lh+14,lw,5);
+    y=50+lh+14+5+40;
+  }
+  function txt(s,x,yc,o){
+    o=o||{};ctx.font=(o.w||500)+' '+(o.s||26)+'px '+(o.f||F);ctx.fillStyle=o.c||INK;
+    ctx.direction=o.ltr?'ltr':'rtl';ctx.textAlign=o.a||'right';
+    s=String(s);var s0=s;
+    if(o.maxW){while(s.length>3&&ctx.measureText(s).width>o.maxW)s=s.slice(0,-2);if(s!==s0&&s.length>3)s=s+'…';}
+    ctx.fillText(s,x,yc);
+  }
+  function need(h){if(y+h>LIM)newPage();}
+  function section(s){need(250);y+=26;txt(s,W-M,y+20,{w:700,s:32,f:FD,c:DARK});var tw=ctx.measureText(s).width;ctx.fillStyle=ORANGE;ctx.fillRect(W-M-tw,y+46,tw,5);y+=68;}
+  function table(cols,rows){
+    var RH=56;
+    function head(){
+      need(RH*2);ctx.fillStyle=DARK;ctx.fillRect(M,y,CW,RH);
+      var xr=W-M;cols.forEach(function(c){txt(c.h,xr-14,y+RH/2,{w:600,s:23,c:'#ffffff',maxW:c.w-24});xr-=c.w;});
+      y+=RH;
+    }
+    head();
+    rows.forEach(function(r,i){
+      if(y+RH>LIM){newPage();head();}
+      if(i%2){ctx.fillStyle='#f6f6f4';ctx.fillRect(M,y,CW,RH);}
+      ctx.strokeStyle=LINE;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(M,y+RH);ctx.lineTo(W-M,y+RH);ctx.stroke();
+      var xr=W-M;
+      cols.forEach(function(c,j){
+        var cell=r[j],t=(cell&&typeof cell==='object')?cell.t:cell;
+        txt(t==null?'':t,xr-14,y+RH/2,{c:(cell&&cell.c)||INK,ltr:!!c.num,w:(cell&&cell.b)?600:500,maxW:c.w-28});
+        xr-=c.w;
+      });
+      y+=RH;
+    });
+    y+=12;
+  }
+  newPage();
+  var T=Math.floor(planNum(state.plan.days))||0,now0=new Date();
+  txt('خطة الاستهلاك اليومي',W-M,y+34,{w:700,s:46,f:FD});y+=78;
+  txt('بتاريخ: '+fD(now0.getFullYear()+'-'+pad(now0.getMonth()+1)+'-'+pad(now0.getDate()))+(T>0?'   ·   مدة التغطية المطلوبة: '+T+' يوم':'')+'   ·   الكميات بالكغ',W-M,y+14,{s:26,c:MUTE});y+=48;
+  var tot=0,shortKg=0,shortN=0;R.forEach(function(r){tot+=r.c.d;if(r.c.need>0){shortN++;shortKg+=r.c.need;}});
+  ctx.strokeStyle=LINE;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(M,y);ctx.lineTo(W-M,y);ctx.stroke();y+=6;
+  var f0=R[0],fc=f0.c.k==='bad'?BAD:(f0.c.k==='warn'?'#7a5a00':OK);
+  section('ملخص الخطة');
+  table([{h:'مواد في الخطة',w:200},{h:'الاستهلاك اليومي (كغ)',w:260,num:true},{h:'أول مادة تنفد',w:340},{h:T>0?'إجمالي النقص ('+T+' يوم)':'إجمالي النقص',w:280,num:true}],
+    [[String(R.length),f3(r3(tot)),{t:f0.m.name+(f0.c.days>0?' — بعد '+fmtDays(f0.c.days)+' يوم':' — نفدت'),b:true,c:fc},T>0?(shortKg>0?{t:f3(r3(shortKg))+' كغ',b:true,c:BAD}:{t:'لا نقص ✓',b:true,c:OK}):'—']]);
+  section('تفاصيل الخطة (الأقرب نفادًا أولًا)');
+  table([{h:'المادة',w:230},{h:'الرصيد (كغ)',w:150,num:true},{h:'يوميًا (كغ)',w:140,num:true},{h:'تكفي (يوم)',w:150,num:true},{h:'تنفد في',w:190,num:true},{h:T>0?'النقص ('+T+' يوم)':'النقص',w:220,num:true}],
+    R.map(function(r){
+      var c=r.c,col=c.k==='bad'?BAD:(c.k==='warn'?'#7a5a00':OK);
+      return [{t:r.m.name,b:true},f3(c.bal),f3(c.d),{t:c.days>0?fmtDays(c.days):'نفد',b:true,c:col},c.days>0?c.end:'—',T>0?(c.need>0?{t:f3(r3(c.need)),b:true,c:BAD}:{t:'كافٍ ✓',c:OK,b:true}):'—'];
+    }));
+  var toBuy=R.filter(function(r){return r.c.need>0;});
+  if(toBuy.length){
+    section('المواد المطلوب توريدها');
+    table([{h:'المادة',w:420},{h:'الكمية المطلوبة (كغ)',w:330,num:true},{h:'بالطن',w:330,num:true}],
+      toBuy.map(function(r){return [{t:r.m.name,b:true},{t:f3(r3(r.c.need)),b:true,c:BAD},f3(Math.round(r.c.need)/1000)];}));
+  }
+  need(190);y+=50;
+  [['مدير المصنع',W-M-190],['مسؤول الجودة',M+190]].forEach(function(sg){
+    ctx.fillStyle='#8a8a86';ctx.fillRect(sg[1]-190,y+70,380,2);
+    txt(sg[0],sg[1],y+104,{w:600,s:26,a:'center'});
+    txt('الاسم والتوقيع',sg[1],y+138,{s:21,c:MUTE,a:'center'});
+  });
+  y+=150;
+  var n=pages.length,now=new Date();
+  pages.forEach(function(p,i){
+    ctx=p.ctx;
+    var fw=700,fh=fw*footImg.height/footImg.width;
+    ctx.fillStyle=ORANGE;ctx.fillRect(M+100,H-200,CW-200,3);ctx.drawImage(footImg,(W-fw)/2,H-185,fw,fh);
+    ctx.strokeStyle=LINE;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(M,H-M+6);ctx.lineTo(W-M,H-M+6);ctx.stroke();
+    txt('مخزون الخامات',W-M,H-M+34,{s:21,c:MUTE});
+    txt('صفحة '+(i+1)+' من '+n,M,H-M+34,{s:21,c:MUTE,a:'left'});
+    txt(now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate()),W/2,H-M+34,{s:21,c:MUTE,a:'center',ltr:true});
+  });
+  return buildPdf(pages.map(function(p){return {bytes:b64bytes(p.cv.toDataURL('image/jpeg',0.92)),w:W,h:H};}));
+}
+
+async function makePlanPdf(){
+  var S=calcStock(),R=[];
+  state.data.materials.forEach(function(m){var c=planCalc(S,m);if(c.d>0)R.push({m:m,c:c});});
+  R.sort(function(a,b){return (a.c.days||0)-(b.c.days||0)||a.m.name.localeCompare(b.m.name,'ar');});
+  if(!R.length)return toast('اكتب الاستهلاك اليومي لمادة واحدة على الأقل.','bad');
+  state.busy=true;toast('جارٍ تجهيز الخطة…');
+  try{var blob=await drawPlanPdf(R);await saveFile('خطة-الاستهلاك-اليومي.pdf',blob);toast('تم تجهيز الخطة.');}
+  catch(e){if(!e||e.code!=='declined')toast('تعذر إنشاء الملف.','bad');}
+  state.busy=false;
+}
+function planClear(){state.plan.daily={};planSave();render();toast('تم مسح الخطة.');}
 
 /* ---------- material ledger report ---------- */
 function newMr(){return {m:'',from:'',to:''};}
@@ -2185,6 +2370,10 @@ $app.addEventListener('click',function(e){
     case 'repShowZero':state.rep.hideZero=false;state.rep.pdf=null;state.rep.msg='';render();break;
     case 'repMake':makeReport();break;
     case 'mrPdf':makeMatPdf();break;
+    case 'planF':state.plan.f=id;render();break;
+    case 'planFill':planFill();break;
+    case 'planClear':planClear();break;
+    case 'planPdf':makePlanPdf();break;
     case 'mxXlsx':makeMfXlsx();break;
     case 'mrPreset':{var td=todayStr(),mr=state.mr;if(id==='all'){mr.from='';mr.to='';}else if(id==='month'){mr.from=fD(td.slice(0,8)+'01');mr.to=fD(td);}else{var d0=new Date();d0.setDate(d0.getDate()-29);mr.from=fD(d0.getFullYear()+'-'+pad(d0.getMonth()+1)+'-'+pad(d0.getDate()));mr.to=fD(td);}render();break;}
     case 'repSave':saveReport();break;
@@ -2232,6 +2421,9 @@ $app.addEventListener('click',function(e){
 });
 function onBind(e){
   var t=e.target,b=t.dataset&&t.dataset.bind;if(!b)return;
+  if(b==='plan.in'){planInput(t);return;}
+  if(b==='plan.days'){state.plan.days=t.value;planSave();planRefresh();return;}
+  if(b==='plan.q'){state.plan.q=t.value;planRefresh();return;}
   setPath(state,b,t.value);
   if(b==='rep.from'||b==='rep.to'){if(state.rep.pdf){state.rep.pdf=null;render();}return;}
   if(b==='mf.r'){state.mf.act=[];state.mf.bw='';state.mf.nb='';var rm=recById(t.value);if(rm){state.mf.u=rBase(rm).bu==='bag'?'bag':'kg';state.mf.b=bagById(rm.bag)?rm.bag:'';}render();return;}
