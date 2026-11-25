@@ -451,6 +451,7 @@ async function loadCloudData(){
     if(rows.length){for(var k=0;k<COLL.length;k++){var cc=COLL[k],rr=await supa.from('inventory_records').select('record_id,data').eq('user_id',supaUser.id).eq('collection',cc);if(rr.error)throw rr.error;state.data[cc]=(rr.data||[]).map(function(x){return Object.assign({id:x.record_id},x.data||{});});}}
   }
   render();
+  planSync();
 }
 var store={
   newId:function(){return Date.now().toString(36)+Math.random().toString(36).slice(2,10);},
@@ -1356,11 +1357,50 @@ async function saveReport(){
 /* ---------- daily consumption plan ---------- */
 var PLAN_KEY='materials-plan-v1';
 function newPlan(){
-  var p={daily:{},days:'30',q:'',f:'all'};
-  try{var s=JSON.parse(localStorage.getItem(PLAN_KEY)||'null');if(s){if(s.daily&&typeof s.daily==='object')p.daily=s.daily;if(s.days)p.days=String(s.days);}}catch(e){}
+  var p={daily:{},days:'30',q:'',f:'all',t:0};
+  try{var s=JSON.parse(localStorage.getItem(PLAN_KEY)||'null');if(s){if(s.daily&&typeof s.daily==='object')p.daily=s.daily;if(s.days)p.days=String(s.days);p.t=Number(s.t)||0;}}catch(e){}
   return p;
 }
-function planSave(){try{localStorage.setItem(PLAN_KEY,JSON.stringify({daily:state.plan.daily,days:state.plan.days}));}catch(e){}}
+var planTimer=null,planCloudMsg='',planWarned=false;
+function planStatusHtml(){
+  var m=(supa&&supaUser)?(planCloudMsg||'الخطة محفوظة في حسابك وتبقى حتى تعدّلها أنت ✓'):'الخطة محفوظة على هذا الجهاز وتبقى حتى تعدّلها أنت.';
+  return '<p class="hint" id="plan-save">'+esc(m)+'</p>';
+}
+function planStatusUpdate(){var el=document.getElementById('plan-save');if(el)el.outerHTML=planStatusHtml();}
+function planPayload(){return {daily:state.plan.daily,days:state.plan.days,t:state.plan.t};}
+function planSave(){
+  state.plan.t=Date.now();
+  try{localStorage.setItem(PLAN_KEY,JSON.stringify(planPayload()));}catch(e){}
+  if(supa&&supaUser){planCloudMsg='جارٍ الحفظ في حسابك…';planStatusUpdate();clearTimeout(planTimer);planTimer=setTimeout(planPush,500);}
+}
+async function planPush(){
+  clearTimeout(planTimer);planTimer=null;
+  if(!supa||!supaUser)return;
+  try{
+    var r=await supa.auth.updateUser({data:{plan:planPayload()}});
+    if(r.error)throw r.error;
+    planCloudMsg='';planStatusUpdate();
+  }catch(e){
+    planCloudMsg='تعذر الحفظ في حسابك الآن، الخطة محفوظة على هذا الجهاز.';planStatusUpdate();
+    if(!planWarned){planWarned=true;toast('تعذر حفظ الخطة في حسابك، ستبقى على هذا الجهاز.','bad');}
+  }
+}
+async function planSync(){
+  try{
+    if(!supa||!supaUser)return;
+    var r=await supa.auth.getUser();if(r.error)throw r.error;
+    var md=(r.data&&r.data.user&&r.data.user.user_metadata)||{},cp=md.plan;
+    var lt=state.plan.t||0,ct=cp&&Number(cp.t)||0;
+    if(cp&&cp.daily&&typeof cp.daily==='object'&&ct>lt){
+      state.plan.daily=cp.daily;if(cp.days)state.plan.days=String(cp.days);state.plan.t=ct;
+      try{localStorage.setItem(PLAN_KEY,JSON.stringify(planPayload()));}catch(e){}
+      if(state.tab==='plan'&&!typing())render();
+    }else if(lt>ct&&Object.keys(state.plan.daily).length){await planPush();}
+    planCloudMsg='';planStatusUpdate();
+  }catch(e){}
+}
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden'&&planTimer)planPush();});
+window.addEventListener('pagehide',function(){if(planTimer)planPush();});
 function planNum(v){return num(String(v==null?'':v).replace(/[٠-٩]/g,function(c){return c.charCodeAt(0)-0x660;}).replace(/٫/g,'.'))||0;}
 function planCalc(S,m){
   var P=state.plan,s=S.get(m.id)||{bal:0,daily:0},bal=s.bal,d=planNum(P.daily[m.id]),T=Math.floor(planNum(P.days))||0;
@@ -1402,7 +1442,7 @@ function planView(){
     '<label class="field"><span>بحث عن مادة</span><input data-bind="plan.q" value="'+esc(P.q)+'" placeholder="اسم المادة" autocomplete="off"></label></div>'+
     '<div class="chips">'+[['all','كل المواد'],['planned','المحددة في الخطة'],['short','تحتاج توريد / تنفد قريبًا']].map(function(c){return '<button class="chip" data-act="planF" data-id="'+c[0]+'" aria-pressed="'+(P.f===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>'+
     '<div class="btns"><button class="btn primary" data-act="planPdf">تنزيل الخطة PDF</button></div></div>'+
-    '<div id="plan-sum">'+planSummaryHtml(S)+'</div>'+
+    planStatusHtml()+'<div id="plan-sum">'+planSummaryHtml(S)+'</div>'+
     '<div class="panel"><div id="plan-list">';
   state.data.materials.slice().sort(byName).forEach(function(m){
     var c=planCalc(S,m),vis=planRowVisible(m,c);
