@@ -419,6 +419,16 @@ function authError(e){
   if(/already registered/i.test(m))return 'هذا البريد مسجل بالفعل. استخدم زر تسجيل الدخول.';
   return m;
 }
+async function fetchAllRecords(c){
+  var out=[],from=0,step=1000;
+  for(;;){
+    var res=await supa.from('inventory_records').select('record_id,data').eq('user_id',supaUser.id).eq('collection',c).order('record_id',{ascending:true}).range(from,from+step-1);
+    if(res.error)throw res.error;
+    var part=res.data||[];out=out.concat(part);
+    if(part.length<step)break;from+=step;
+  }
+  return out;
+}
 async function loadCloudData(){
   if(!supa||!supaUser)return;
   state.mode='db';state.loadErr='';state.ready={};
@@ -438,9 +448,8 @@ async function loadCloudData(){
     }).subscribe();
   for(var i=0;i<COLL.length;i++){
     var c=COLL[i];
-    var res=await supa.from('inventory_records').select('record_id,data').eq('user_id',supaUser.id).eq('collection',c);
-    if(res.error)throw res.error;
-    state.data[c]=(res.data||[]).map(function(r){return Object.assign({id:r.record_id},r.data||{});});
+    var rowsAll=await fetchAllRecords(c);
+    state.data[c]=rowsAll.map(function(r){return Object.assign({id:r.record_id},r.data||{});});
     state.ready[c]=true;
   }
   // Import an existing local-only database once, but never overwrite cloud data.
@@ -1357,7 +1366,7 @@ async function saveReport(){
 /* ---------- daily consumption plan ---------- */
 var PLAN_KEY='materials-plan-v1';
 function newPlan(){
-  var p={daily:{},days:'30',q:'',f:'all',t:0};
+  var p={daily:{},days:'30',q:'',f:'all',t:0,pick:false,sec:{sum:true,det:true,buy:true}};
   try{var s=JSON.parse(localStorage.getItem(PLAN_KEY)||'null');if(s){if(s.daily&&typeof s.daily==='object')p.daily=s.daily;if(s.days)p.days=String(s.days);p.t=Number(s.t)||0;}}catch(e){}
   return p;
 }
@@ -1441,7 +1450,8 @@ function planView(){
     '<div class="grid2"><label class="field"><span>أريد تغطية (يوم)</span><input inputmode="numeric" data-bind="plan.days" value="'+esc(P.days)+'" autocomplete="off"></label>'+
     '<label class="field"><span>بحث عن مادة</span><input data-bind="plan.q" value="'+esc(P.q)+'" placeholder="اسم المادة" autocomplete="off"></label></div>'+
     '<div class="chips">'+[['all','كل المواد'],['planned','المحددة في الخطة'],['short','تحتاج توريد / تنفد قريبًا']].map(function(c){return '<button class="chip" data-act="planF" data-id="'+c[0]+'" aria-pressed="'+(P.f===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>'+
-    '<div class="btns"><button class="btn primary" data-act="planPdf">تنزيل الخطة PDF</button></div></div>'+
+    '<div class="btns"><button class="btn primary" data-act="planPdf">تنزيل الخطة كاملة PDF</button><button class="btn" data-act="planPdfDet">تفاصيل الخطة فقط PDF</button><button class="btn" data-act="planPick" aria-expanded="'+(!!P.pick)+'">اختر ما تريد في الملف</button></div>'+
+    (P.pick?'<div class="panel" style="margin:10px 0 0"><div><p class="hint">اختر الأقسام التي تريدها في ملف PDF:</p><div class="chips">'+[['sum','ملخص الخطة'],['det','تفاصيل الخطة (الأقرب نفادًا أولًا)'],['buy','المواد المطلوب توريدها']].map(function(c){return '<button class="chip" data-act="planSec" data-id="'+c[0]+'" aria-pressed="'+(!!P.sec[c[0]])+'">'+c[1]+'</button>';}).join('')+'</div><div class="btns"><button class="btn primary" data-act="planPdfPick">تنزيل الملف المحدد PDF</button></div></div></div>':'')+'</div>'+
     planStatusHtml()+'<div id="plan-sum">'+planSummaryHtml(S)+'</div>'+
     '<div class="panel"><div id="plan-list">';
   state.data.materials.slice().sort(byName).forEach(function(m){
@@ -1474,7 +1484,8 @@ function planFill(){
   state.data.materials.forEach(function(m){var s=S.get(m.id);if(s&&s.daily>0){state.plan.daily[m.id]=String(Math.round(s.daily*10)/10);n++;}});
   planSave();render();toast(n?'تمت التعبئة لـ '+n+' مادة من متوسط آخر 7 أيام.':'لا يوجد استهلاك مسجل في آخر 7 أيام.');
 }
-async function drawPlanPdf(R){
+async function drawPlanPdf(R,sec){
+  sec=sec||{sum:1,det:1,buy:1};
   try{await Promise.all([document.fonts.load('500 26px "IBM Plex Sans Arabic"','مخزون'),document.fonts.load('600 26px "IBM Plex Sans Arabic"','مخزون'),document.fonts.load('700 44px "Noto Kufi Arabic"','خطة')]);}catch(e){}
   var W=1240,H=1754,M=80,CW=W-2*M,pages=[],ctx,y;
   var F='"IBM Plex Sans Arabic","Segoe UI",Tahoma,sans-serif',FD='"Noto Kufi Arabic","IBM Plex Sans Arabic",Tahoma,sans-serif';
@@ -1526,19 +1537,20 @@ async function drawPlanPdf(R){
   var tot=0,shortKg=0,shortN=0;R.forEach(function(r){tot+=r.c.d;if(r.c.need>0){shortN++;shortKg+=r.c.need;}});
   ctx.strokeStyle=LINE;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(M,y);ctx.lineTo(W-M,y);ctx.stroke();y+=6;
   var f0=R[0],fc=f0.c.k==='bad'?BAD:(f0.c.k==='warn'?'#7a5a00':OK);
-  section('ملخص الخطة');
+  if(sec.sum){section('ملخص الخطة');
   table([{h:'مواد في الخطة',w:200},{h:'الاستهلاك اليومي (كغ)',w:260,num:true},{h:'أول مادة تنفد',w:340},{h:T>0?'إجمالي النقص ('+T+' يوم)':'إجمالي النقص',w:280,num:true}],
-    [[String(R.length),f3(r3(tot)),{t:f0.m.name+(f0.c.days>0?' — بعد '+fmtDays(f0.c.days)+' يوم':' — نفدت'),b:true,c:fc},T>0?(shortKg>0?{t:f3(r3(shortKg))+' كغ',b:true,c:BAD}:{t:'لا نقص ✓',b:true,c:OK}):'—']]);
-  section('تفاصيل الخطة (الأقرب نفادًا أولًا)');
+    [[String(R.length),f3(r3(tot)),{t:f0.m.name+(f0.c.days>0?' — بعد '+fmtDays(f0.c.days)+' يوم':' — نفدت'),b:true,c:fc},T>0?(shortKg>0?{t:f3(r3(shortKg))+' كغ',b:true,c:BAD}:{t:'لا نقص ✓',b:true,c:OK}):'—']]);}
+  if(sec.det){section('تفاصيل الخطة (الأقرب نفادًا أولًا)');
   table([{h:'المادة',w:230},{h:'الرصيد (كغ)',w:150,num:true},{h:'يوميًا (كغ)',w:140,num:true},{h:'تكفي (يوم)',w:150,num:true},{h:'تنفد في',w:190,num:true},{h:T>0?'النقص ('+T+' يوم)':'النقص',w:220,num:true}],
     R.map(function(r){
       var c=r.c,col=c.k==='bad'?BAD:(c.k==='warn'?'#7a5a00':OK);
       return [{t:r.m.name,b:true},f3(c.bal),f3(c.d),{t:c.days>0?fmtDays(c.days):'نفد',b:true,c:col},c.days>0?c.end:'—',T>0?(c.need>0?{t:f3(r3(c.need)),b:true,c:BAD}:{t:'كافٍ ✓',c:OK,b:true}):'—'];
-    }));
+    }));}
   var toBuy=R.filter(function(r){return r.c.need>0;});
-  if(toBuy.length){
+  if(sec.buy){
     section('المواد المطلوب توريدها');
-    table([{h:'المادة',w:420},{h:'الكمية المطلوبة (كغ)',w:330,num:true},{h:'بالطن',w:330,num:true}],
+    if(!toBuy.length){need(60);txt(T>0?'لا توجد مواد تحتاج توريدًا لتغطية '+T+' يوم ✓':'حدد مدة التغطية (بالأيام) لتظهر المواد المطلوب توريدها.',W-M,y+20,{c:T>0?OK:MUTE,w:600,s:26});y+=60;}
+    else table([{h:'المادة',w:420},{h:'الكمية المطلوبة (كغ)',w:330,num:true},{h:'بالطن',w:330,num:true}],
       toBuy.map(function(r){return [{t:r.m.name,b:true},{t:f3(r3(r.c.need)),b:true,c:BAD},f3(Math.round(r.c.need)/1000)];}));
   }
   need(190);y+=50;
@@ -1561,13 +1573,16 @@ async function drawPlanPdf(R){
   return buildPdf(pages.map(function(p){return {bytes:b64bytes(p.cv.toDataURL('image/jpeg',0.92)),w:W,h:H};}));
 }
 
-async function makePlanPdf(){
+async function makePlanPdf(mode){
   var S=calcStock(),R=[];
   state.data.materials.forEach(function(m){var c=planCalc(S,m);if(c.d>0)R.push({m:m,c:c});});
   R.sort(function(a,b){return (a.c.days||0)-(b.c.days||0)||a.m.name.localeCompare(b.m.name,'ar');});
   if(!R.length)return toast('اكتب الاستهلاك اليومي لمادة واحدة على الأقل.','bad');
+  var sec=mode==='det'?{det:1}:(mode==='pick'?{sum:state.plan.sec.sum?1:0,det:state.plan.sec.det?1:0,buy:state.plan.sec.buy?1:0}:{sum:1,det:1,buy:1});
+  if(!sec.sum&&!sec.det&&!sec.buy)return toast('اختر قسمًا واحدًا على الأقل.','bad');
   state.busy=true;toast('جارٍ تجهيز الخطة…');
-  try{var blob=await drawPlanPdf(R);await saveFile('خطة-الاستهلاك-اليومي.pdf',blob);toast('تم تجهيز الخطة.');}
+  var sfx=mode==='det'?'-تفاصيل':(mode==='pick'?'-مخصص':'');
+  try{var blob=await drawPlanPdf(R,sec);await saveFile('خطة-الاستهلاك-اليومي'+sfx+'.pdf',blob);toast('تم تجهيز الخطة.');}
   catch(e){if(!e||e.code!=='declined')toast('تعذر إنشاء الملف.','bad');}
   state.busy=false;
 }
@@ -2114,8 +2129,8 @@ function backupHtml(){
     '<p class="hint">«الاستعادة» تستبدل السجلات المطابقة. «الدمج» يضيف فقط ما ليس موجوداً عندك، ويربط المواد والخلطات والأكياس المتشابهة بالاسم، ولا يغيّر الأرصدة الافتتاحية الموجودة. استخدمه لإدخال حركات عملت عليها بدون إنترنت.</p></div>';
 }
 async function exportBackup(){
-  var payload={app:'feed-stock',v:1,date:todayStr(),materials:state.data.materials,recipes:state.data.recipes,moves:state.data.moves,bags:state.data.bags};
-  try{await saveFile('نسخة-مخزون-'+todayStr()+'.json',JSON.stringify(payload));toast('تم تجهيز النسخة الاحتياطية.');}
+  var payload={app:'feed-stock',v:1,date:todayStr(),user:supaUser?{id:supaUser.id,email:supaUser.email||''}:null,materials:state.data.materials,recipes:state.data.recipes,moves:state.data.moves,bags:state.data.bags,plan:planPayload()};
+  try{await saveFile('نسخة-مخزون-'+todayStr()+'.json',JSON.stringify(payload,null,2));toast('تم تجهيز النسخة الاحتياطية.');}
   catch(e){if(!e||e.code!=='declined')toast('تعذر حفظ النسخة الاحتياطية.','bad');}
 }
 async function restoreBackup(file,merge){
@@ -2413,7 +2428,11 @@ $app.addEventListener('click',function(e){
     case 'planF':state.plan.f=id;render();break;
     case 'planFill':planFill();break;
     case 'planClear':planClear();break;
-    case 'planPdf':makePlanPdf();break;
+    case 'planPdf':makePlanPdf('all');break;
+    case 'planPdfDet':makePlanPdf('det');break;
+    case 'planPdfPick':makePlanPdf('pick');break;
+    case 'planPick':state.plan.pick=!state.plan.pick;render();break;
+    case 'planSec':state.plan.sec[id]=!state.plan.sec[id];render();break;
     case 'mxXlsx':makeMfXlsx();break;
     case 'mrPreset':{var td=todayStr(),mr=state.mr;if(id==='all'){mr.from='';mr.to='';}else if(id==='month'){mr.from=fD(td.slice(0,8)+'01');mr.to=fD(td);}else{var d0=new Date();d0.setDate(d0.getDate()-29);mr.from=fD(d0.getFullYear()+'-'+pad(d0.getMonth()+1)+'-'+pad(d0.getDate()));mr.to=fD(td);}render();break;}
     case 'repSave':saveReport();break;
