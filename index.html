@@ -1887,6 +1887,139 @@ async function mpSync(){
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden'&&mpTimer)mpPush();});
 window.addEventListener('pagehide',function(){if(mpTimer)mpPush();});
 
+function svgToImg(svg,w,h){
+  return new Promise(function(res,rej){
+    var s=svg.replace('<svg ','<svg xmlns="http://www.w3.org/2000/svg" ').replace(/width="100%"/,'width="'+w+'" height="'+h+'"').replace(/currentColor/g,'#1c1c1b').replace(/<text /g,'<text font-family="Arial,Helvetica,sans-serif" ');
+    var img=new Image();img.onload=function(){res(img);};img.onerror=rej;
+    img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(s);
+  });
+}
+async function drawMpPdf(D,withDet){
+  try{await Promise.all([document.fonts.load('500 26px "IBM Plex Sans Arabic"','مخزون'),document.fonts.load('600 26px "IBM Plex Sans Arabic"','مخزون'),document.fonts.load('700 44px "Noto Kufi Arabic"','تقرير')]);}catch(e){}
+  var W=1240,H=1754,M=80,CW=W-2*M,pages=[],ctx,y;
+  var F='"IBM Plex Sans Arabic","Segoe UI",Tahoma,sans-serif',FD='"Noto Kufi Arabic","IBM Plex Sans Arabic",Tahoma,sans-serif';
+  var INK='#1c1c1b',MUTE='#5b5b58',DARK='#2b2b2a',ORANGE='#f79939',LINE='#dcdcd8',BAD='#b02a22',OK='#1b7a3d';
+  var logoImg=await loadImg(LOGO),footImg=await loadImg(FOOT),LIM=H-M-50-120;
+  function newPage(){
+    var cv=document.createElement('canvas');cv.width=W;cv.height=H;
+    ctx=cv.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,W,H);ctx.textBaseline='middle';
+    pages.push({cv:cv,ctx:ctx});
+    var lw=CW,lh=lw*logoImg.height/logoImg.width;
+    ctx.drawImage(logoImg,M,50,lw,lh);ctx.fillStyle=ORANGE;ctx.fillRect(M,50+lh+14,lw,5);
+    y=50+lh+14+5+40;
+  }
+  function txt(s,x,yc,o){
+    o=o||{};ctx.font=(o.w||500)+' '+(o.s||26)+'px '+(o.f||F);ctx.fillStyle=o.c||INK;
+    ctx.direction=o.ltr?'ltr':'rtl';ctx.textAlign=o.a||'right';
+    s=String(s);var s0=s;
+    if(o.maxW){while(s.length>3&&ctx.measureText(s).width>o.maxW)s=s.slice(0,-2);if(s!==s0&&s.length>3)s=s+'…';}
+    ctx.fillText(s,x,yc);
+  }
+  function need(h){if(y+h>LIM)newPage();}
+  function section(s){need(250);y+=26;txt(s,W-M,y+20,{w:700,s:32,f:FD,c:DARK});var tw=ctx.measureText(s).width;ctx.fillStyle=ORANGE;ctx.fillRect(W-M-tw,y+46,tw,5);y+=68;}
+  function table(cols,rows){
+    var RH=56;
+    function head(){
+      need(RH*2);ctx.fillStyle=DARK;ctx.fillRect(M,y,CW,RH);
+      var xr=W-M;cols.forEach(function(c){txt(c.h,xr-14,y+RH/2,{w:600,s:23,c:'#ffffff',maxW:c.w-24});xr-=c.w;});
+      y+=RH;
+    }
+    head();
+    rows.forEach(function(r,i){
+      if(y+RH>LIM){newPage();head();}
+      if(i%2){ctx.fillStyle='#f6f6f4';ctx.fillRect(M,y,CW,RH);}
+      ctx.strokeStyle=LINE;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(M,y+RH);ctx.lineTo(W-M,y+RH);ctx.stroke();
+      var xr=W-M;
+      cols.forEach(function(c,j){
+        var cell=r[j],t=(cell&&typeof cell==='object')?cell.t:cell;
+        txt(t==null?'':t,xr-14,y+RH/2,{c:(cell&&cell.c)||INK,ltr:!!c.num,w:(cell&&cell.b)?600:500,maxW:c.w-28});
+        xr-=c.w;
+      });
+      y+=RH;
+    });
+    y+=12;
+  }
+  newPage();
+  var mname=MP_MONTHS[D.M-1]+' '+D.Y;
+  txt('تقرير خطة الإنتاج الشهري',W-M,y+34,{w:700,s:46,f:FD});y+=78;
+  txt(mname+'   ·   الخطة: '+mpKgTxt(D.target)+'   ·   أيام العمل: '+D.W+(state.mp.skipFri?' (دون الجمعة)':'')+'   ·   الطاقة اليومية: '+f3(Math.round(D.cap))+' كغ',W-M,y+14,{s:24,c:MUTE,maxW:CW});y+=44;
+  ctx.strokeStyle=LINE;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(M,y);ctx.lineTo(W-M,y);ctx.stroke();y+=6;
+  var pct=D.target>0?D.total/D.target*100:0,up=D.diffNow>=0;
+  section('ملخص الشهر');
+  table([{h:'الخطة الشهرية',w:200},{h:'المنجز',w:270},{h:'المتبقي',w:180},{h:'الوضع حتى اليوم',w:430}],
+    [[{t:mpKgTxt(D.target),b:true},{t:mpKgTxt(D.total)+' ('+f3(Math.round(pct*10)/10)+'%)',b:true,c:OK},{t:mpKgTxt(D.remaining),b:true},
+      D.last>0?{t:(up?'أعلى من الخطة بـ ':'أقل من الخطة بـ ')+mpKgTxt(Math.abs(Math.round(D.diffNow))),b:true,c:up?OK:BAD}:'—']]);
+  if(D.last>0&&D.proj>0){need(50);txt('المتوقع نهاية الشهر بالوتيرة الحالية: '+mpKgTxt(Math.round(D.proj))+(D.remWork>0?'   ·   المطلوب يوميًا لباقي '+D.remWork+' يوم: '+f3(Math.round(D.need))+' كغ':''),W-M,y+14,{s:24,w:600,maxW:CW});y+=46;}
+  function legend(items){
+    var x=W-M;items.forEach(function(it){ctx.fillStyle=it[0];ctx.fillRect(x-30,y+10,30,it[2]?5:14);txt(it[1],x-42,y+13,{s:23,c:MUTE});ctx.font='500 23px '+F;x-=42+ctx.measureText(it[1]).width+40;});
+    y+=34;
+  }
+  async function chart(title,svg,hh,leg){
+    section(title);legend(leg);need(hh+20);
+    var img=await svgToImg(svg,1280,Math.round(1280*hh/CW));ctx.drawImage(img,M,y,CW,hh);y+=hh+16;
+  }
+  await chart('الإنتاج التراكمي مقابل الخطة',mpSvgCum(D),Math.round(CW*300/640),[['#2f6fd6','الخطة',1],['#f79939','الفعلي',1]]);
+  await chart('الإنتاج اليومي مقابل الطاقة',mpSvgDaily(D),Math.round(CW*260/640),[['#1b7a3d','أعلى من الطاقة'],['#b02a22','أقل من الطاقة'],['#2f6fd6','الطاقة اليومية',1]]);
+  /* daily log */
+  section('سجل الإنتاج اليومي'+(withDet?' مع تفاصيل سحب المواد':''));
+  var cols=[{h:'التاريخ',w:200},{h:'الخلطة',w:210},{h:'الأكياس',w:120},{h:'الكمية',w:160},{h:'إجمالي اليوم',w:160},{h:'الحالة',w:230}];
+  var RH=56,RS=34;
+  function head(){need(RH*2);ctx.fillStyle=DARK;ctx.fillRect(M,y,CW,RH);var xr=W-M;cols.forEach(function(c){txt(c.h,xr-14,y+RH/2,{w:600,s:23,c:'#ffffff',maxW:c.w-24});xr-=c.w;});y+=RH;}
+  function rowLine(){ctx.strokeStyle=LINE;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(M,y);ctx.lineTo(W-M,y);ctx.stroke();}
+  head();
+  var shown=D.days.filter(function(x){return x.kg>0||(x.work&&x.past);}).reverse(),zebra=0;
+  shown.forEach(function(x){
+    var dl=MP_DAYS[x.dow]+' '+x.d+'/'+D.M,st=x.work?(x.kg===0?{t:'لا إنتاج',c:BAD,b:true}:{t:(x.diff>=0?'أعلى بـ ':'أقل بـ ')+f3(Math.abs(Math.round(x.diff))),c:x.diff>=0?OK:BAD,b:true}):{t:'غير محسوب',c:MUTE};
+    var list=x.mv.length?x.mv:[null];
+    list.forEach(function(e,i){
+      var need1=RH+((withDet&&e)?RS*2:0);if(y+need1>LIM){newPage();head();}
+      if(zebra%2){ctx.fillStyle='#f6f6f4';ctx.fillRect(M,y,CW,RH);}
+      var bg=e?(num(e.mv.bags)||(e.mv.unit==='bag'?num(e.mv.qty):0)):0,xr=W-M;
+      var cells=[i===0?{t:dl,b:true}:'',e?{t:e.mv.rname||'خلطة',b:true}:'—',e&&bg>0?f3(bg):'—',e?mpKgTxt(e.kg):'—',i===0?{t:mpKgTxt(x.kg),b:true}:'',i===0?st:''];
+      cols.forEach(function(c,j){var cell=cells[j],tt=(cell&&typeof cell==='object')?cell.t:cell;txt(tt==null?'':tt,xr-14,y+RH/2,{c:(cell&&cell.c)||INK,ltr:!!c.num,w:(cell&&cell.b)?600:500,maxW:c.w-28,s:25});xr-=c.w;});
+      y+=RH;rowLine();
+      if(withDet&&e){
+        var ms=(e.mv.lines||[]).map(function(l){return matName(l.m)+': '+f3(num(l.qty)||0)+' كغ';}).join('  ·  ');
+        ctx.fillStyle='#fbf3e6';ctx.fillRect(M,y,CW,RS*2);
+        ctx.font='500 21px '+F;var words=ms.split('  ·  '),cur='',lines=[],mw=CW-40;
+        words.forEach(function(w){var tt=cur?cur+'  ·  '+w:w;if(ctx.measureText(tt).width>mw&&cur){lines.push(cur);cur=w;}else cur=tt;});if(cur)lines.push(cur);
+        lines.slice(0,2).forEach(function(l,k){txt(l,W-M-20,y+RS/2+k*RS,{s:21,c:'#5b4a2a',maxW:mw});});
+        y+=RS*2;rowLine();
+      }
+    });
+    zebra++;
+  });
+  if(!shown.length){need(60);txt('لا يوجد إنتاج مسجل في هذا الشهر.',W-M,y+20,{c:MUTE});y+=60;}
+  y+=12;
+  need(190);y+=50;
+  [['مدير المعمل',W/2]].forEach(function(sg){
+    ctx.fillStyle='#8a8a86';ctx.fillRect(sg[1]-190,y+70,380,2);
+    txt(sg[0],sg[1],y+104,{w:600,s:26,a:'center'});
+    txt('الاسم والتوقيع',sg[1],y+138,{s:21,c:MUTE,a:'center'});
+  });
+  y+=150;
+  var n=pages.length,now=new Date();
+  pages.forEach(function(p,i){
+    ctx=p.ctx;
+    var fw=700,fh=fw*footImg.height/footImg.width;
+    ctx.fillStyle=ORANGE;ctx.fillRect(M+100,H-200,CW-200,3);ctx.drawImage(footImg,(W-fw)/2,H-185,fw,fh);
+    ctx.strokeStyle=LINE;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(M,H-M+6);ctx.lineTo(W-M,H-M+6);ctx.stroke();
+    txt('مخزون الخامات',W-M,H-M+34,{s:21,c:MUTE});
+    txt('صفحة '+(i+1)+' من '+n,M,H-M+34,{s:21,c:MUTE,a:'left'});
+    txt(now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate()),W/2,H-M+34,{s:21,c:MUTE,a:'center',ltr:true});
+  });
+  return buildPdf(pages.map(function(p){return {bytes:b64bytes(p.cv.toDataURL('image/jpeg',0.92)),w:W,h:H};}));
+}
+
+async function makeMpPdf(withDet){
+  var D=mpData();
+  if(!(D.target>0))return toast('اكتب الخطة الشهرية أولاً.','bad');
+  state.busy=true;toast('جارٍ تجهيز التقرير…');
+  try{var blob=await drawMpPdf(D,withDet);await saveFile('خطة-الإنتاج-'+state.mp.ym+(withDet?'-مفصل':'')+'.pdf',blob);toast('تم تجهيز التقرير.');}
+  catch(e){if(!e||e.code!=='declined')toast('تعذر إنشاء الملف.','bad');}
+  state.busy=false;
+}
+
 function mpProdKg(mv){
   var q=num(mv.qty)||0;
   if(mv.unit!=='bag')return q;
@@ -1985,7 +2118,8 @@ function mpView(){
   h+='<div class="panel"><div class="grid2" style="align-items:end"><label class="field"><span>الخطة الشهرية (كغ)</span><input inputmode="numeric" dir="ltr" style="text-align:center" data-bind="mp.target" value="'+esc(P.target)+'" autocomplete="off"></label>'+
     '<div class="chips" style="align-self:end"><button class="chip" data-act="mpFri" aria-pressed="'+!!P.skipFri+'">استثناء الجمعة</button></div></div>'+
     '<div class="btns" style="justify-content:space-between;align-items:center"><button class="btn sm" data-act="mpMonth" data-id="1" aria-label="الشهر التالي">‹</button><b>'+MP_MONTHS[D.M-1]+' '+D.Y+'</b><button class="btn sm" data-act="mpMonth" data-id="-1" aria-label="الشهر السابق">›</button></div>'+
-    '<p class="hint" id="mp-cap">أيام العمل: '+D.W+' يوم · الطاقة اليومية: <span dir="ltr">'+f3(Math.round(D.cap))+'</span> كغ</p></div>';
+    '<p class="hint" id="mp-cap">أيام العمل: '+D.W+' يوم · الطاقة اليومية: <span dir="ltr">'+f3(Math.round(D.cap))+'</span> كغ</p>'+
+    '<div class="btns"><button class="btn primary" data-act="mpPdf" data-id="0">تنزيل تقرير PDF</button><button class="btn" data-act="mpPdf" data-id="1">PDF مع تفاصيل سحب المواد</button></div></div>';
   h+='<div id="mp-kpi">'+mpKpiHtml(D)+'</div>';
   h+='<div class="panel"><h3>الإنتاج التراكمي مقابل الخطة</h3><div class="hint" style="display:flex;gap:14px;flex-wrap:wrap"><span><span style="color:#2f6fd6">━</span> الخطة</span><span><span style="color:#f79939">━</span> الفعلي</span></div><div id="mp-cum">'+mpSvgCum(D)+'</div></div>';
   h+='<div class="panel"><h3>الإنتاج اليومي مقابل الطاقة</h3><div class="hint" style="display:flex;gap:14px;flex-wrap:wrap"><span><span style="color:#1b7a3d">■</span> أعلى من الطاقة</span><span><span style="color:#b02a22">■</span> أقل من الطاقة</span><span><span style="color:#2f6fd6">┅</span> الطاقة اليومية</span></div><div id="mp-day">'+mpSvgDaily(D)+'</div></div>';
@@ -2844,6 +2978,7 @@ $app.addEventListener('click',function(e){
     case 'rqAdd':state.rq.lines.push({r:'',q:'',u:'bag',bw:''});render();break;
     case 'rqDel':state.rq.lines.splice(+id,1);if(!state.rq.lines.length)state.rq.lines.push({r:'',q:'',u:'bag',bw:''});render();break;
     case 'mpMonth':{var q=state.mp.ym.split('-').map(Number),dd=new Date(q[0],q[1]-1+(+id),1);state.mp.ym=dd.getFullYear()+'-'+pad(dd.getMonth()+1);render();break;}
+    case 'mpPdf':makeMpPdf(id==='1');break;
     case 'mpFri':state.mp.skipFri=!state.mp.skipFri;mpSave();render();break;
     case 'mpDet':state.mp.details=!state.mp.details;render();break;
     case 'rqCopy':rqCopy(id);break;
