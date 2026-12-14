@@ -1368,8 +1368,8 @@ async function saveReport(){
 /* ---------- daily consumption plan ---------- */
 var PLAN_KEY='materials-plan-v1';
 function newPlan(){
-  var n0=new Date(),p={daily:{},days:'30',q:'',f:'all',t:0,pick:false,sec:{sum:true,det:true,buy:true},per:'days',ym:n0.getFullYear()+'-'+pad(n0.getMonth()+1),dec:'1',from:'',to:''};
-  try{var s=JSON.parse(localStorage.getItem(PLAN_KEY)||'null');if(s){if(s.daily&&typeof s.daily==='object')p.daily=s.daily;if(s.days)p.days=String(s.days);planPerLoad(p,s);p.t=Number(s.t)||0;}}catch(e){}
+  var p={daily:{},days:'30',q:'',f:'all',t:0,pick:false,sec:{sum:true,det:true,buy:true}};
+  try{var s=JSON.parse(localStorage.getItem(PLAN_KEY)||'null');if(s){if(s.daily&&typeof s.daily==='object')p.daily=s.daily;if(s.days)p.days=String(s.days);p.t=Number(s.t)||0;}}catch(e){}
   return p;
 }
 var planTimer=null,planCloudMsg='',planWarned=false;
@@ -1378,28 +1378,7 @@ function planStatusHtml(){
   return '<p class="hint" id="plan-save">'+esc(m)+'</p>';
 }
 function planStatusUpdate(){var el=document.getElementById('plan-save');if(el)el.outerHTML=planStatusHtml();}
-function planPerLoad(p,s){if(s.per)p.per=String(s.per);if(s.ym)p.ym=String(s.ym);if(s.dec)p.dec=String(s.dec);if(typeof s.from==='string')p.from=s.from;if(typeof s.to==='string')p.to=s.to;}
-function planPayload(){var P=state.plan;return {daily:P.daily,days:P.days,per:P.per,ym:P.ym,dec:P.dec,from:P.from,to:P.to,t:P.t};}
-/* coverage period: days / whole month / 10-day block / custom range; counted from today until the end of the period */
-function planT(){
-  var P=state.plan,now=new Date(),t0=new Date(now.getFullYear(),now.getMonth(),now.getDate()),o={T:0,label:'',range:''};
-  if(P.per==='days'){o.T=Math.floor(planNum(P.days))||0;o.label=o.T>0?o.T+' يوم':'';return o;}
-  var s,e,nm='';
-  if(P.per==='range'){
-    var pf=parseDateIn(P.from),pt=parseDateIn(P.to);
-    if(!pf||!pt||pt<pf){o.label='';o.range=(pf===null||pt===null)?'تاريخ غير صالح':'اكتب تاريخ البداية والنهاية';return o;}
-    var a=pf.split('-').map(Number),b=pt.split('-').map(Number);s=new Date(a[0],a[1]-1,a[2]);e=new Date(b[0],b[1]-1,b[2]);nm='من '+fD(pf)+' إلى '+fD(pt);
-  }else{
-    var q=P.ym.split('-').map(Number),Y=q[0],M=q[1],last=new Date(Y,M,0).getDate();
-    if(P.per==='month'){s=new Date(Y,M-1,1);e=new Date(Y,M-1,last);nm='شهر '+MP_MONTHS[M-1]+' '+Y;}
-    else{var d=P.dec==='2'?[11,20]:(P.dec==='3'?[21,last]:[1,10]);s=new Date(Y,M-1,d[0]);e=new Date(Y,M-1,d[1]);nm='من '+d[0]+' إلى '+d[1]+' '+MP_MONTHS[M-1]+' '+Y;}
-  }
-  var es=s<t0?t0:s;
-  if(e<t0){o.range=nm+' — الفترة انتهت';o.label=nm;return o;}
-  o.T=Math.round((e-es)/86400000)+1;o.label=nm;
-  o.range=nm+' — تُحسب من '+(s<t0?'اليوم':'بداية الفترة')+' حتى نهايتها: '+o.T+' يوم';
-  return o;
-}
+function planPayload(){return {daily:state.plan.daily,days:state.plan.days,t:state.plan.t};}
 function planSave(){
   state.plan.t=Date.now();
   try{localStorage.setItem(PLAN_KEY,JSON.stringify(planPayload()));}catch(e){}
@@ -1424,7 +1403,7 @@ async function planSync(){
     var md=(r.data&&r.data.user&&r.data.user.user_metadata)||{},cp=md.plan;
     var lt=state.plan.t||0,ct=cp&&Number(cp.t)||0;
     if(cp&&cp.daily&&typeof cp.daily==='object'&&ct>lt){
-      state.plan.daily=cp.daily;if(cp.days)state.plan.days=String(cp.days);planPerLoad(state.plan,cp);state.plan.t=ct;
+      state.plan.daily=cp.daily;if(cp.days)state.plan.days=String(cp.days);state.plan.t=ct;
       try{localStorage.setItem(PLAN_KEY,JSON.stringify(planPayload()));}catch(e){}
       if(state.tab==='plan'&&!typing())render();
     }else if(lt>ct&&Object.keys(state.plan.daily).length){await planPush();}
@@ -1435,7 +1414,7 @@ document.addEventListener('visibilitychange',function(){if(document.visibilitySt
 window.addEventListener('pagehide',function(){if(planTimer)planPush();});
 function planNum(v){return num(String(v==null?'':v).replace(/[٠-٩]/g,function(c){return c.charCodeAt(0)-0x660;}).replace(/٫/g,'.'))||0;}
 function planCalc(S,m){
-  var P=state.plan,s=S.get(m.id)||{bal:0,daily:0},bal=s.bal,d=planNum(P.daily[m.id]),T=planT().T;
+  var P=state.plan,s=S.get(m.id)||{bal:0,daily:0},bal=s.bal,d=planNum(P.daily[m.id]),T=Math.floor(planNum(P.days))||0;
   var o={bal:bal,d:d,T:T,days:null,end:'',need:0,k:'',txt:''};
   if(!(d>0))return o;
   if(bal<=0){o.k='bad';o.days=0;o.need=T>0?d*T-Math.max(bal,0):0;o.txt='لا يكفي: الرصيد '+(bal<0?'سالب':'نفد')+(T>0?' · ينقص '+fmt(r3(d*T-bal))+' كغ لتغطية '+T+' يوم':'');return o;}
@@ -1448,7 +1427,7 @@ function planCalc(S,m){
   return o;
 }
 function planSummaryHtml(S){
-  var P=state.plan,rows=[],T=planT().T;
+  var P=state.plan,rows=[],T=Math.floor(planNum(P.days))||0;
   state.data.materials.forEach(function(m){var c=planCalc(S,m);if(c.d>0)rows.push({m:m,c:c});});
   if(!rows.length)return '<p class="hint">اكتب الاستهلاك اليومي (كغ) أمام أي مادة، وسيحسب لك الموقع فورًا كم يومًا تكفي.</p>';
   var first=rows.slice().sort(function(a,b){return (a.c.days||0)-(b.c.days||0);})[0];
@@ -1463,36 +1442,21 @@ function planRowVisible(m,c){
   var P=state.plan,q=P.q.trim();
   if(q&&m.name.indexOf(q)<0)return false;
   if(P.f==='planned')return c.d>0;
-  if(P.f==='short'||P.f==='out')return c.d>0&&(c.k==='bad'||c.k==='warn'||c.need>0);
-  if(P.f==='near')return c.d>0;
-  if(P.f==='ok')return c.d>0&&c.k==='ok';
+  if(P.f==='short')return c.d>0&&(c.k==='bad'||c.k==='warn'||c.need>0);
   return true;
-}
-function planPerHtml(){
-  var P=state.plan,h='',PT=planT();
-  if(P.per==='days')return '<label class="field"><span>أريد تغطية (يوم)</span><input inputmode="numeric" data-bind="plan.days" value="'+esc(P.days)+'" autocomplete="off"></label>';
-  if(P.per==='month'||P.per==='dec'){
-    var q=P.ym.split('-').map(Number);
-    h+='<div class="btns" style="align-items:center"><button class="btn" data-act="planMonth" data-id="-1" aria-label="الشهر السابق">›</button><b style="flex:1;text-align:center">'+MP_MONTHS[q[1]-1]+' '+q[0]+'</b><button class="btn" data-act="planMonth" data-id="1" aria-label="الشهر التالي">‹</button></div>';
-    if(P.per==='dec'){var last=new Date(q[0],q[1],0).getDate();h+='<div class="chips">'+[['1','1 – 10'],['2','11 – 20'],['3','21 – '+last]].map(function(c){return '<button class="chip" data-act="planDec" data-id="'+c[0]+'" aria-pressed="'+(P.dec===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>';}
-  }else h+='<div class="grid2">'+dateField('من تاريخ','plan.from',P.from)+dateField('إلى تاريخ','plan.to',P.to)+'</div>';
-  return h+'<p class="hint" id="plan-perinfo">'+esc(PT.range)+'</p>';
 }
 function planView(){
   var S=calcStock(),P=state.plan,h='<div class="head"><h2>خطة الاستهلاك اليومي</h2></div>';
   if(!state.data.materials.length)return h+'<div class="panel"><p>أضف المواد الخام أولاً من تبويب المخزون.</p></div>';
   h+='<div class="panel"><p class="hint">اكتب كم تريد استهلاك كل مادة يوميًا (بالكغ)، ويحسب الموقع تلقائيًا كم يومًا تكفي من الرصيد الحالي، وتاريخ نفادها، وما ينقصك لتغطية عدد أيام تحدده.</p>'+
-    '<div class="chips">'+[['days','عدد أيام'],['month','شهري'],['dec','كل 10 أيام'],['range','فترة مخصصة']].map(function(c){return '<button class="chip" data-act="planPer" data-id="'+c[0]+'" aria-pressed="'+(P.per===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>'+
-    '<div id="plan-perbox">'+planPerHtml()+'</div>'+
-    '<label class="field"><span>بحث عن مادة</span><input data-bind="plan.q" value="'+esc(P.q)+'" placeholder="اسم المادة" autocomplete="off"></label>'+
-    '<div class="chips">'+[['all','كل المواد'],['planned','المحددة في الخطة'],['near','الأقرب نفادًا'],['ok','الكافية'],['out','النافدة / ستنفد']].map(function(c){return '<button class="chip" data-act="planF" data-id="'+c[0]+'" aria-pressed="'+(P.f===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>'+
-    '<div class="btns"><button class="btn primary" data-act="planPdf">تنزيل الخطة كاملة PDF</button><button class="btn" data-act="planPdfDet">تفاصيل الخطة فقط PDF</button><button class="btn" data-act="planPick" aria-expanded="'+(!!P.pick)+'">اختر ما تريد في الملف</button></div>'+
+    '<div class="grid2"><label class="field"><span>أريد تغطية (يوم)</span><input inputmode="numeric" data-bind="plan.days" value="'+esc(P.days)+'" autocomplete="off"></label>'+
+    '<label class="field"><span>بحث عن مادة</span><input data-bind="plan.q" value="'+esc(P.q)+'" placeholder="اسم المادة" autocomplete="off"></label></div>'+
+    '<div class="chips">'+[['all','كل المواد'],['planned','المحددة في الخطة'],['short','تحتاج توريد / تنفد قريبًا']].map(function(c){return '<button class="chip" data-act="planF" data-id="'+c[0]+'" aria-pressed="'+(P.f===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>'+
+    '<div class="btns"><button class="btn primary" data-act="planPdf">تنزيل الخطة كاملة PDF</button><button class="btn" data-act="planPdfDet">تفاصيل الخطة فقط PDF</button><button class="btn" data-act="planPdfDec">PDF فرز كل 10 أيام (جدول)</button><button class="btn" data-act="planPdfMon">PDF فرز شهري</button><button class="btn" data-act="planPick" aria-expanded="'+(!!P.pick)+'">اختر ما تريد في الملف</button></div>'+
     (P.pick?'<div class="panel" style="margin:10px 0 0"><div><p class="hint">اختر الأقسام التي تريدها في ملف PDF:</p><div class="chips">'+[['sum','ملخص الخطة'],['det','تفاصيل الخطة (الأقرب نفادًا أولًا)'],['buy','المواد المطلوب توريدها']].map(function(c){return '<button class="chip" data-act="planSec" data-id="'+c[0]+'" aria-pressed="'+(!!P.sec[c[0]])+'">'+c[1]+'</button>';}).join('')+'</div><div class="btns"><button class="btn primary" data-act="planPdfPick">تنزيل الملف المحدد PDF</button></div></div></div>':'')+'</div>'+
     planStatusHtml()+'<div id="plan-sum">'+planSummaryHtml(S)+'</div>'+
     '<div class="panel"><div id="plan-list">';
-  var plist=state.data.materials.slice().sort(byName);
-  if(P.f==='near'){var dd0=function(m){var c0=planCalc(S,m);return c0.d>0?(c0.days||0):1e12;};plist.sort(function(a,b){return dd0(a)-dd0(b);});}
-  plist.forEach(function(m){
+  state.data.materials.slice().sort(byName).forEach(function(m){
     var c=planCalc(S,m),vis=planRowVisible(m,c);
     h+='<div class="prow" id="prow-'+esc(m.id)+'" data-name="'+esc(m.name)+'"'+(vis?'':' style="display:none"')+'><div><b>'+esc(m.name)+'</b><div class="sub">الرصيد: <span dir="ltr">'+fmt(c.bal)+'</span> كغ'+(S.get(m.id)&&S.get(m.id).daily>0?' · متوسطك الفعلي '+fmt(r3(S.get(m.id).daily))+' كغ/يوم':'')+'</div></div>'+
       '<input inputmode="decimal" dir="ltr" style="text-align:center" placeholder="كغ/يوم" aria-label="الاستهلاك اليومي لـ '+esc(m.name)+'" data-bind="plan.in" data-pid="'+esc(m.id)+'" value="'+esc(P.daily[m.id]||'')+'" autocomplete="off">'+
@@ -1500,9 +1464,7 @@ function planView(){
   });
   return h+'</div><p class="hint" id="plan-none" style="display:none">لا توجد مواد مطابقة.</p></div>';
 }
-function planPerInfo(){var el=document.getElementById('plan-perinfo');if(el)el.textContent=planT().range;}
 function planRefresh(only){
-  planPerInfo();
   var S=calcStock(),sum=document.getElementById('plan-sum');if(sum)sum.innerHTML=planSummaryHtml(S);
   var shown=0;
   state.data.materials.forEach(function(m){
@@ -1512,13 +1474,6 @@ function planRefresh(only){
     if(only===m.id){if(row.style.display!=='none')shown++;}
     else{var v=planRowVisible(m,c);row.style.display=v?'':'none';if(v)shown++;}
   });
-  if(!only){
-    var box=document.getElementById('plan-list');
-    if(box){var arr=state.data.materials.slice().sort(byName);
-      if(state.plan.f==='near'){var dd=function(m){var c=planCalc(S,m);return c.d>0?(c.days||0):1e12;};arr.sort(function(a,b){return dd(a)-dd(b);});}
-      arr.forEach(function(m){var row=document.getElementById('prow-'+m.id);if(row)box.appendChild(row);});
-    }
-  }
   var none=document.getElementById('plan-none');if(none)none.style.display=shown?'none':'';
 }
 function planInput(t){
@@ -1531,7 +1486,7 @@ function planFill(){
   state.data.materials.forEach(function(m){var s=S.get(m.id);if(s&&s.daily>0){state.plan.daily[m.id]=String(Math.round(s.daily*10)/10);n++;}});
   planSave();render();toast(n?'تمت التعبئة لـ '+n+' مادة من متوسط آخر 7 أيام.':'لا يوجد استهلاك مسجل في آخر 7 أيام.');
 }
-async function drawPlanPdf(R,sec){
+async function drawPlanPdf(R,sec,per){
   sec=sec||{sum:1,det:1,buy:1};
   try{await Promise.all([document.fonts.load('500 26px "IBM Plex Sans Arabic"','مخزون'),document.fonts.load('600 26px "IBM Plex Sans Arabic"','مخزون'),document.fonts.load('700 44px "Noto Kufi Arabic"','خطة')]);}catch(e){}
   var W=1240,H=1754,M=80,CW=W-2*M,pages=[],ctx,y;
@@ -1558,9 +1513,10 @@ async function drawPlanPdf(R,sec){
   function table(cols,rows){
     var RH=56;
     function head(){
-      need(RH*2);ctx.fillStyle=DARK;ctx.fillRect(M,y,CW,RH);
-      var xr=W-M;cols.forEach(function(c){txt(c.h,xr-14,y+RH/2,{w:600,s:23,c:'#ffffff',maxW:c.w-24});xr-=c.w;});
-      y+=RH;
+      var HH=cols.some(function(c){return c.h2;})?76:RH;
+      need(RH*2);ctx.fillStyle=DARK;ctx.fillRect(M,y,CW,HH);
+      var xr=W-M;cols.forEach(function(c){if(c.h2){txt(c.h,xr-14,y+HH/2-14,{w:600,s:23,c:'#ffffff',maxW:c.w-24});txt(c.h2,xr-14,y+HH/2+16,{w:500,s:19,c:'#f0c27a',maxW:c.w-24});}else txt(c.h,xr-14,y+HH/2,{w:600,s:23,c:'#ffffff',maxW:c.w-24});xr-=c.w;});
+      y+=HH;
     }
     head();
     rows.forEach(function(r,i){
@@ -1578,11 +1534,38 @@ async function drawPlanPdf(R,sec){
     y+=12;
   }
   newPage();
-  var PT=planT(),T=PT.T,now0=new Date();
-  txt('خطة الاستهلاك اليومي',W-M,y+34,{w:700,s:46,f:FD});y+=78;
-  txt('بتاريخ: '+fD(now0.getFullYear()+'-'+pad(now0.getMonth()+1)+'-'+pad(now0.getDate()))+(T>0?'   ·   مدة التغطية المطلوبة: '+(state.plan.per==='days'?T+' يوم':PT.label+' ('+T+' يوم)'):'')+'   ·   الكميات بالكغ',W-M,y+14,{s:26,c:MUTE});y+=48;
+  var T=Math.floor(planNum(state.plan.days))||0,now0=new Date();
+  txt(per==='dec'?'خطة الاستهلاك — فرز كل 10 أيام':(per==='mon'?'خطة الاستهلاك — فرز شهري':'خطة الاستهلاك اليومي'),W-M,y+34,{w:700,s:46,f:FD});y+=78;
+  txt('بتاريخ: '+fD(now0.getFullYear()+'-'+pad(now0.getMonth()+1)+'-'+pad(now0.getDate()))+(T>0?'   ·   مدة التغطية المطلوبة: '+T+' يوم':'')+'   ·   الكميات بالكغ',W-M,y+14,{s:26,c:MUTE});y+=48;
   var tot=0,shortKg=0,shortN=0;R.forEach(function(r){tot+=r.c.d;if(r.c.need>0){shortN++;shortKg+=r.c.need;}});
   ctx.strokeStyle=LINE;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(M,y);ctx.lineTo(W-M,y);ctx.stroke();y+=6;
+  if(per){
+    var HZ=T>0?T:30,t0=new Date(now0.getFullYear(),now0.getMonth(),now0.getDate()),blocks=[],bm={};
+    for(var di=0;di<HZ;di++){
+      var dd=new Date(t0.getFullYear(),t0.getMonth(),t0.getDate()+di),dy=dd.getDate(),ymk=dd.getFullYear()+'-'+pad(dd.getMonth()+1);
+      var key=per==='mon'?ymk:ymk+'-'+(dy<=10?1:(dy<=20?2:3)),bk=bm[key];
+      if(!bk){var lastD=new Date(dd.getFullYear(),dd.getMonth()+1,0).getDate();bk=bm[key]={n:0,a:dy,mo:dd.getMonth(),y:dd.getFullYear(),b:dy};blocks.push(bk);}
+      bk.n++;bk.b=dy;bk.mo=dd.getMonth();
+    }
+    var lastDay=new Date(t0.getFullYear(),t0.getMonth(),t0.getDate()+HZ-1);
+    txt('الفترة المدروسة: من '+fD(t0.getFullYear()+'-'+pad(t0.getMonth()+1)+'-'+pad(t0.getDate()))+' إلى '+fD(lastDay.getFullYear()+'-'+pad(lastDay.getMonth()+1)+'-'+pad(lastDay.getDate()))+' ('+HZ+' يوم)',W-M,y+14,{s:24,w:600});y+=40;
+    txt('أخضر: الرصيد يكفي حتى نهاية الفترة · أحمر: ينفد الرصيد خلالها · الأرقام = الكمية المطلوبة (كغ)',W-M,y+14,{s:22,c:MUTE});y+=44;
+    ctx.strokeStyle=LINE;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(M,y);ctx.lineTo(W-M,y);ctx.stroke();y+=6;
+    function blabel(b){return per==='mon'?[MP_MONTHS[b.mo],b.y+' · '+b.n+' يوم']:[b.a+' – '+b.b,MP_MONTHS[b.mo]];}
+    var fixed=190+130+130,bw=Math.floor((CW-fixed)/Math.max(blocks.length,1));
+    var cols=[{h:'المادة',w:190},{h:'الرصيد',h2:'كغ',w:130,num:true},{h:'يكفي',h2:'يوم',w:130,num:true}];
+    blocks.forEach(function(b){var lb=blabel(b);cols.push({h:lb[0],h2:lb[1],w:bw,num:true});});
+    cols[cols.length-1].w=CW-fixed-bw*(blocks.length-1);
+    section(per==='mon'?'الاحتياج الشهري لكل مادة':'الاحتياج لكل 10 أيام');
+    var rows=R.map(function(r){
+      var cum=0,row=[{t:r.m.name,b:true},{t:f3(r3(r.c.bal)),c:r.c.bal<=0?BAD:INK},{t:r.c.days>0?fmtDays(r.c.days):'0',b:true,c:r.c.k==='bad'?BAD:(r.c.k==='warn'?'#7a5a00':OK)}];
+      blocks.forEach(function(b){var nd=r.c.d*b.n;cum+=nd;row.push({t:f3(r3(nd)),b:true,c:cum>Math.max(r.c.bal,0)+1e-9?BAD:OK});});
+      return row;
+    });
+    var tr=[{t:'الإجمالي',b:true},'',''];blocks.forEach(function(b){var s0=0;R.forEach(function(r){s0+=r.c.d*b.n;});tr.push({t:f3(r3(s0)),b:true});});
+    rows.push(tr);
+    table(cols,rows);
+  }else{
   var f0=R[0],fc=f0.c.k==='bad'?BAD:(f0.c.k==='warn'?'#7a5a00':OK);
   if(sec.sum){section('ملخص الخطة');
   table([{h:'مواد في الخطة',w:200},{h:'الاستهلاك اليومي (كغ)',w:260,num:true},{h:'أول مادة تنفد',w:340},{h:T>0?'إجمالي النقص ('+T+' يوم)':'إجمالي النقص',w:280,num:true}],
@@ -1599,6 +1582,7 @@ async function drawPlanPdf(R,sec){
     if(!toBuy.length){need(60);txt(T>0?'لا توجد مواد تحتاج توريدًا لتغطية '+T+' يوم ✓':'حدد مدة التغطية (بالأيام) لتظهر المواد المطلوب توريدها.',W-M,y+20,{c:T>0?OK:MUTE,w:600,s:26});y+=60;}
     else table([{h:'المادة',w:420},{h:'الكمية المطلوبة (كغ)',w:330,num:true},{h:'بالطن',w:330,num:true}],
       toBuy.map(function(r){return [{t:r.m.name,b:true},{t:f3(r3(r.c.need)),b:true,c:BAD},f3(Math.round(r.c.need)/1000)];}));
+  }
   }
   need(190);y+=50;
   [['مدير المعمل',W/2]].forEach(function(sg){
@@ -1625,15 +1609,17 @@ async function makePlanPdf(mode){
   state.data.materials.forEach(function(m){var c=planCalc(S,m);if(c.d>0)R.push({m:m,c:c});});
   R.sort(function(a,b){return (a.c.days||0)-(b.c.days||0)||a.m.name.localeCompare(b.m.name,'ar');});
   if(!R.length)return toast('اكتب الاستهلاك اليومي لمادة واحدة على الأقل.','bad');
-  if(['near','ok','out'].indexOf(state.plan.f)>=0){R=R.filter(function(r){return planRowVisible(r.m,r.c);});if(!R.length)return toast('لا توجد مواد مطابقة للفرز المختار.','bad');}
+  var per=mode==='dec'||mode==='mon'?mode:undefined;
   var sec=mode==='det'?{det:1}:(mode==='pick'?{sum:state.plan.sec.sum?1:0,det:state.plan.sec.det?1:0,buy:state.plan.sec.buy?1:0}:{sum:1,det:1,buy:1});
   if(!sec.sum&&!sec.det&&!sec.buy)return toast('اختر قسمًا واحدًا على الأقل.','bad');
   state.busy=true;toast('جارٍ تجهيز الخطة…');
-  var sfx=mode==='det'?'-تفاصيل':(mode==='pick'?'-مخصص':'');
-  try{var blob=await drawPlanPdf(R,sec);await saveFile('خطة-الاستهلاك-اليومي'+sfx+'.pdf',blob);toast('تم تجهيز الخطة.');}
+  var sfx=mode==='dec'?'-كل-10-أيام':(mode==='mon'?'-شهري':'')+(mode==='det'?'-تفاصيل':(mode==='pick'?'-مخصص':''));
+  try{var blob=await drawPlanPdf(R,sec,per);await saveFile('خطة-الاستهلاك-اليومي'+sfx+'.pdf',blob);toast('تم تجهيز الخطة.');}
   catch(e){if(!e||e.code!=='declined')toast('تعذر إنشاء الملف.','bad');}
   state.busy=false;
 }
+function MP_MONTHS_FULL(i){return MP_MONTHS[i];}
+function MP_MONTHS_SHORT(i){return '/'+(i+1);}
 function planClear(){state.plan.daily={};planSave();render();toast('تم مسح الخطة.');}
 
 /* ---------- raw materials request (no stock deduction) ---------- */
@@ -3019,9 +3005,6 @@ $app.addEventListener('click',function(e){
     case 'repMake':makeReport();break;
     case 'mrPdf':makeMatPdf();break;
     case 'planF':state.plan.f=id;render();break;
-    case 'planPer':state.plan.per=id;planSave();render();break;
-    case 'planDec':state.plan.dec=id;planSave();render();break;
-    case 'planMonth':{var q2=state.plan.ym.split('-').map(Number),d2=new Date(q2[0],q2[1]-1+(+id),1);state.plan.ym=d2.getFullYear()+'-'+pad(d2.getMonth()+1);planSave();render();break;}
     case 'planFill':planFill();break;
     case 'planClear':planClear();break;
     case 'rqAdd':state.rq.lines.push({r:'',q:'',u:'bag',bw:''});render();break;
@@ -3039,6 +3022,8 @@ $app.addEventListener('click',function(e){
     case 'rqSrcDel':state.rqc.src.splice(+id,1);rqcSave();render();break;
     case 'planPdf':makePlanPdf('all');break;
     case 'planPdfDet':makePlanPdf('det');break;
+    case 'planPdfDec':makePlanPdf('dec');break;
+    case 'planPdfMon':makePlanPdf('mon');break;
     case 'planPdfPick':makePlanPdf('pick');break;
     case 'planPick':state.plan.pick=!state.plan.pick;render();break;
     case 'planSec':state.plan.sec[id]=!state.plan.sec[id];render();break;
@@ -3096,7 +3081,6 @@ function onBind(e){
   if(b==='plan.in'){planInput(t);return;}
   if(b==='plan.days'){state.plan.days=t.value;planSave();planRefresh();return;}
   if(b==='plan.q'){state.plan.q=t.value;planRefresh();return;}
-  if(b==='plan.from'||b==='plan.to'){state.plan[b.slice(5)]=t.value;planSave();planRefresh();return;}
   setPath(state,b,t.value);
   if(b==='rep.from'||b==='rep.to'){if(state.rep.pdf){state.rep.pdf=null;render();}return;}
   if(b==='mf.r'){state.mf.act=[];state.mf.bw='';state.mf.nb='';var rm=recById(t.value);if(rm){state.mf.u=rBase(rm).bu==='bag'?'bag':'kg';state.mf.b=bagById(rm.bag)?rm.bag:'';}render();return;}
