@@ -1368,8 +1368,8 @@ async function saveReport(){
 /* ---------- daily consumption plan ---------- */
 var PLAN_KEY='materials-plan-v1';
 function newPlan(){
-  var p={daily:{},days:'30',q:'',f:'all',t:0,pick:false,sec:{sum:true,det:true,buy:true}};
-  try{var s=JSON.parse(localStorage.getItem(PLAN_KEY)||'null');if(s){if(s.daily&&typeof s.daily==='object')p.daily=s.daily;if(s.days)p.days=String(s.days);p.t=Number(s.t)||0;}}catch(e){}
+  var n0=new Date(),p={daily:{},days:'30',q:'',f:'all',t:0,pick:false,sec:{sum:true,det:true,buy:true},per:'days',ym:n0.getFullYear()+'-'+pad(n0.getMonth()+1),dec:'1',from:'',to:''};
+  try{var s=JSON.parse(localStorage.getItem(PLAN_KEY)||'null');if(s){if(s.daily&&typeof s.daily==='object')p.daily=s.daily;if(s.days)p.days=String(s.days);planPerLoad(p,s);p.t=Number(s.t)||0;}}catch(e){}
   return p;
 }
 var planTimer=null,planCloudMsg='',planWarned=false;
@@ -1378,7 +1378,28 @@ function planStatusHtml(){
   return '<p class="hint" id="plan-save">'+esc(m)+'</p>';
 }
 function planStatusUpdate(){var el=document.getElementById('plan-save');if(el)el.outerHTML=planStatusHtml();}
-function planPayload(){return {daily:state.plan.daily,days:state.plan.days,t:state.plan.t};}
+function planPerLoad(p,s){if(s.per)p.per=String(s.per);if(s.ym)p.ym=String(s.ym);if(s.dec)p.dec=String(s.dec);if(typeof s.from==='string')p.from=s.from;if(typeof s.to==='string')p.to=s.to;}
+function planPayload(){var P=state.plan;return {daily:P.daily,days:P.days,per:P.per,ym:P.ym,dec:P.dec,from:P.from,to:P.to,t:P.t};}
+/* coverage period: days / whole month / 10-day block / custom range; counted from today until the end of the period */
+function planT(){
+  var P=state.plan,now=new Date(),t0=new Date(now.getFullYear(),now.getMonth(),now.getDate()),o={T:0,label:'',range:''};
+  if(P.per==='days'){o.T=Math.floor(planNum(P.days))||0;o.label=o.T>0?o.T+' يوم':'';return o;}
+  var s,e,nm='';
+  if(P.per==='range'){
+    var pf=parseDateIn(P.from),pt=parseDateIn(P.to);
+    if(!pf||!pt||pt<pf){o.label='';o.range=(pf===null||pt===null)?'تاريخ غير صالح':'اكتب تاريخ البداية والنهاية';return o;}
+    var a=pf.split('-').map(Number),b=pt.split('-').map(Number);s=new Date(a[0],a[1]-1,a[2]);e=new Date(b[0],b[1]-1,b[2]);nm='من '+fD(pf)+' إلى '+fD(pt);
+  }else{
+    var q=P.ym.split('-').map(Number),Y=q[0],M=q[1],last=new Date(Y,M,0).getDate();
+    if(P.per==='month'){s=new Date(Y,M-1,1);e=new Date(Y,M-1,last);nm='شهر '+MP_MONTHS[M-1]+' '+Y;}
+    else{var d=P.dec==='2'?[11,20]:(P.dec==='3'?[21,last]:[1,10]);s=new Date(Y,M-1,d[0]);e=new Date(Y,M-1,d[1]);nm='من '+d[0]+' إلى '+d[1]+' '+MP_MONTHS[M-1]+' '+Y;}
+  }
+  var es=s<t0?t0:s;
+  if(e<t0){o.range=nm+' — الفترة انتهت';o.label=nm;return o;}
+  o.T=Math.round((e-es)/86400000)+1;o.label=nm;
+  o.range=nm+' — تُحسب من '+(s<t0?'اليوم':'بداية الفترة')+' حتى نهايتها: '+o.T+' يوم';
+  return o;
+}
 function planSave(){
   state.plan.t=Date.now();
   try{localStorage.setItem(PLAN_KEY,JSON.stringify(planPayload()));}catch(e){}
@@ -1403,7 +1424,7 @@ async function planSync(){
     var md=(r.data&&r.data.user&&r.data.user.user_metadata)||{},cp=md.plan;
     var lt=state.plan.t||0,ct=cp&&Number(cp.t)||0;
     if(cp&&cp.daily&&typeof cp.daily==='object'&&ct>lt){
-      state.plan.daily=cp.daily;if(cp.days)state.plan.days=String(cp.days);state.plan.t=ct;
+      state.plan.daily=cp.daily;if(cp.days)state.plan.days=String(cp.days);planPerLoad(state.plan,cp);state.plan.t=ct;
       try{localStorage.setItem(PLAN_KEY,JSON.stringify(planPayload()));}catch(e){}
       if(state.tab==='plan'&&!typing())render();
     }else if(lt>ct&&Object.keys(state.plan.daily).length){await planPush();}
@@ -1414,7 +1435,7 @@ document.addEventListener('visibilitychange',function(){if(document.visibilitySt
 window.addEventListener('pagehide',function(){if(planTimer)planPush();});
 function planNum(v){return num(String(v==null?'':v).replace(/[٠-٩]/g,function(c){return c.charCodeAt(0)-0x660;}).replace(/٫/g,'.'))||0;}
 function planCalc(S,m){
-  var P=state.plan,s=S.get(m.id)||{bal:0,daily:0},bal=s.bal,d=planNum(P.daily[m.id]),T=Math.floor(planNum(P.days))||0;
+  var P=state.plan,s=S.get(m.id)||{bal:0,daily:0},bal=s.bal,d=planNum(P.daily[m.id]),T=planT().T;
   var o={bal:bal,d:d,T:T,days:null,end:'',need:0,k:'',txt:''};
   if(!(d>0))return o;
   if(bal<=0){o.k='bad';o.days=0;o.need=T>0?d*T-Math.max(bal,0):0;o.txt='لا يكفي: الرصيد '+(bal<0?'سالب':'نفد')+(T>0?' · ينقص '+fmt(r3(d*T-bal))+' كغ لتغطية '+T+' يوم':'');return o;}
@@ -1427,7 +1448,7 @@ function planCalc(S,m){
   return o;
 }
 function planSummaryHtml(S){
-  var P=state.plan,rows=[],T=Math.floor(planNum(P.days))||0;
+  var P=state.plan,rows=[],T=planT().T;
   state.data.materials.forEach(function(m){var c=planCalc(S,m);if(c.d>0)rows.push({m:m,c:c});});
   if(!rows.length)return '<p class="hint">اكتب الاستهلاك اليومي (كغ) أمام أي مادة، وسيحسب لك الموقع فورًا كم يومًا تكفي.</p>';
   var first=rows.slice().sort(function(a,b){return (a.c.days||0)-(b.c.days||0);})[0];
@@ -1442,21 +1463,36 @@ function planRowVisible(m,c){
   var P=state.plan,q=P.q.trim();
   if(q&&m.name.indexOf(q)<0)return false;
   if(P.f==='planned')return c.d>0;
-  if(P.f==='short')return c.d>0&&(c.k==='bad'||c.k==='warn'||c.need>0);
+  if(P.f==='short'||P.f==='out')return c.d>0&&(c.k==='bad'||c.k==='warn'||c.need>0);
+  if(P.f==='near')return c.d>0;
+  if(P.f==='ok')return c.d>0&&c.k==='ok';
   return true;
+}
+function planPerHtml(){
+  var P=state.plan,h='',PT=planT();
+  if(P.per==='days')return '<label class="field"><span>أريد تغطية (يوم)</span><input inputmode="numeric" data-bind="plan.days" value="'+esc(P.days)+'" autocomplete="off"></label>';
+  if(P.per==='month'||P.per==='dec'){
+    var q=P.ym.split('-').map(Number);
+    h+='<div class="btns" style="align-items:center"><button class="btn" data-act="planMonth" data-id="-1" aria-label="الشهر السابق">›</button><b style="flex:1;text-align:center">'+MP_MONTHS[q[1]-1]+' '+q[0]+'</b><button class="btn" data-act="planMonth" data-id="1" aria-label="الشهر التالي">‹</button></div>';
+    if(P.per==='dec'){var last=new Date(q[0],q[1],0).getDate();h+='<div class="chips">'+[['1','1 – 10'],['2','11 – 20'],['3','21 – '+last]].map(function(c){return '<button class="chip" data-act="planDec" data-id="'+c[0]+'" aria-pressed="'+(P.dec===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>';}
+  }else h+='<div class="grid2">'+dateField('من تاريخ','plan.from',P.from)+dateField('إلى تاريخ','plan.to',P.to)+'</div>';
+  return h+'<p class="hint" id="plan-perinfo">'+esc(PT.range)+'</p>';
 }
 function planView(){
   var S=calcStock(),P=state.plan,h='<div class="head"><h2>خطة الاستهلاك اليومي</h2></div>';
   if(!state.data.materials.length)return h+'<div class="panel"><p>أضف المواد الخام أولاً من تبويب المخزون.</p></div>';
   h+='<div class="panel"><p class="hint">اكتب كم تريد استهلاك كل مادة يوميًا (بالكغ)، ويحسب الموقع تلقائيًا كم يومًا تكفي من الرصيد الحالي، وتاريخ نفادها، وما ينقصك لتغطية عدد أيام تحدده.</p>'+
-    '<div class="grid2"><label class="field"><span>أريد تغطية (يوم)</span><input inputmode="numeric" data-bind="plan.days" value="'+esc(P.days)+'" autocomplete="off"></label>'+
-    '<label class="field"><span>بحث عن مادة</span><input data-bind="plan.q" value="'+esc(P.q)+'" placeholder="اسم المادة" autocomplete="off"></label></div>'+
-    '<div class="chips">'+[['all','كل المواد'],['planned','المحددة في الخطة'],['short','تحتاج توريد / تنفد قريبًا']].map(function(c){return '<button class="chip" data-act="planF" data-id="'+c[0]+'" aria-pressed="'+(P.f===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>'+
+    '<div class="chips">'+[['days','عدد أيام'],['month','شهري'],['dec','كل 10 أيام'],['range','فترة مخصصة']].map(function(c){return '<button class="chip" data-act="planPer" data-id="'+c[0]+'" aria-pressed="'+(P.per===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>'+
+    '<div id="plan-perbox">'+planPerHtml()+'</div>'+
+    '<label class="field"><span>بحث عن مادة</span><input data-bind="plan.q" value="'+esc(P.q)+'" placeholder="اسم المادة" autocomplete="off"></label>'+
+    '<div class="chips">'+[['all','كل المواد'],['planned','المحددة في الخطة'],['near','الأقرب نفادًا'],['ok','الكافية'],['out','النافدة / ستنفد']].map(function(c){return '<button class="chip" data-act="planF" data-id="'+c[0]+'" aria-pressed="'+(P.f===c[0])+'">'+c[1]+'</button>';}).join('')+'</div>'+
     '<div class="btns"><button class="btn primary" data-act="planPdf">تنزيل الخطة كاملة PDF</button><button class="btn" data-act="planPdfDet">تفاصيل الخطة فقط PDF</button><button class="btn" data-act="planPick" aria-expanded="'+(!!P.pick)+'">اختر ما تريد في الملف</button></div>'+
     (P.pick?'<div class="panel" style="margin:10px 0 0"><div><p class="hint">اختر الأقسام التي تريدها في ملف PDF:</p><div class="chips">'+[['sum','ملخص الخطة'],['det','تفاصيل الخطة (الأقرب نفادًا أولًا)'],['buy','المواد المطلوب توريدها']].map(function(c){return '<button class="chip" data-act="planSec" data-id="'+c[0]+'" aria-pressed="'+(!!P.sec[c[0]])+'">'+c[1]+'</button>';}).join('')+'</div><div class="btns"><button class="btn primary" data-act="planPdfPick">تنزيل الملف المحدد PDF</button></div></div></div>':'')+'</div>'+
     planStatusHtml()+'<div id="plan-sum">'+planSummaryHtml(S)+'</div>'+
     '<div class="panel"><div id="plan-list">';
-  state.data.materials.slice().sort(byName).forEach(function(m){
+  var plist=state.data.materials.slice().sort(byName);
+  if(P.f==='near'){var dd0=function(m){var c0=planCalc(S,m);return c0.d>0?(c0.days||0):1e12;};plist.sort(function(a,b){return dd0(a)-dd0(b);});}
+  plist.forEach(function(m){
     var c=planCalc(S,m),vis=planRowVisible(m,c);
     h+='<div class="prow" id="prow-'+esc(m.id)+'" data-name="'+esc(m.name)+'"'+(vis?'':' style="display:none"')+'><div><b>'+esc(m.name)+'</b><div class="sub">الرصيد: <span dir="ltr">'+fmt(c.bal)+'</span> كغ'+(S.get(m.id)&&S.get(m.id).daily>0?' · متوسطك الفعلي '+fmt(r3(S.get(m.id).daily))+' كغ/يوم':'')+'</div></div>'+
       '<input inputmode="decimal" dir="ltr" style="text-align:center" placeholder="كغ/يوم" aria-label="الاستهلاك اليومي لـ '+esc(m.name)+'" data-bind="plan.in" data-pid="'+esc(m.id)+'" value="'+esc(P.daily[m.id]||'')+'" autocomplete="off">'+
@@ -1464,7 +1500,9 @@ function planView(){
   });
   return h+'</div><p class="hint" id="plan-none" style="display:none">لا توجد مواد مطابقة.</p></div>';
 }
+function planPerInfo(){var el=document.getElementById('plan-perinfo');if(el)el.textContent=planT().range;}
 function planRefresh(only){
+  planPerInfo();
   var S=calcStock(),sum=document.getElementById('plan-sum');if(sum)sum.innerHTML=planSummaryHtml(S);
   var shown=0;
   state.data.materials.forEach(function(m){
@@ -1474,6 +1512,13 @@ function planRefresh(only){
     if(only===m.id){if(row.style.display!=='none')shown++;}
     else{var v=planRowVisible(m,c);row.style.display=v?'':'none';if(v)shown++;}
   });
+  if(!only){
+    var box=document.getElementById('plan-list');
+    if(box){var arr=state.data.materials.slice().sort(byName);
+      if(state.plan.f==='near'){var dd=function(m){var c=planCalc(S,m);return c.d>0?(c.days||0):1e12;};arr.sort(function(a,b){return dd(a)-dd(b);});}
+      arr.forEach(function(m){var row=document.getElementById('prow-'+m.id);if(row)box.appendChild(row);});
+    }
+  }
   var none=document.getElementById('plan-none');if(none)none.style.display=shown?'none':'';
 }
 function planInput(t){
@@ -1533,9 +1578,9 @@ async function drawPlanPdf(R,sec){
     y+=12;
   }
   newPage();
-  var T=Math.floor(planNum(state.plan.days))||0,now0=new Date();
+  var PT=planT(),T=PT.T,now0=new Date();
   txt('خطة الاستهلاك اليومي',W-M,y+34,{w:700,s:46,f:FD});y+=78;
-  txt('بتاريخ: '+fD(now0.getFullYear()+'-'+pad(now0.getMonth()+1)+'-'+pad(now0.getDate()))+(T>0?'   ·   مدة التغطية المطلوبة: '+T+' يوم':'')+'   ·   الكميات بالكغ',W-M,y+14,{s:26,c:MUTE});y+=48;
+  txt('بتاريخ: '+fD(now0.getFullYear()+'-'+pad(now0.getMonth()+1)+'-'+pad(now0.getDate()))+(T>0?'   ·   مدة التغطية المطلوبة: '+(state.plan.per==='days'?T+' يوم':PT.label+' ('+T+' يوم)'):'')+'   ·   الكميات بالكغ',W-M,y+14,{s:26,c:MUTE});y+=48;
   var tot=0,shortKg=0,shortN=0;R.forEach(function(r){tot+=r.c.d;if(r.c.need>0){shortN++;shortKg+=r.c.need;}});
   ctx.strokeStyle=LINE;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(M,y);ctx.lineTo(W-M,y);ctx.stroke();y+=6;
   var f0=R[0],fc=f0.c.k==='bad'?BAD:(f0.c.k==='warn'?'#7a5a00':OK);
@@ -1580,6 +1625,7 @@ async function makePlanPdf(mode){
   state.data.materials.forEach(function(m){var c=planCalc(S,m);if(c.d>0)R.push({m:m,c:c});});
   R.sort(function(a,b){return (a.c.days||0)-(b.c.days||0)||a.m.name.localeCompare(b.m.name,'ar');});
   if(!R.length)return toast('اكتب الاستهلاك اليومي لمادة واحدة على الأقل.','bad');
+  if(['near','ok','out'].indexOf(state.plan.f)>=0){R=R.filter(function(r){return planRowVisible(r.m,r.c);});if(!R.length)return toast('لا توجد مواد مطابقة للفرز المختار.','bad');}
   var sec=mode==='det'?{det:1}:(mode==='pick'?{sum:state.plan.sec.sum?1:0,det:state.plan.sec.det?1:0,buy:state.plan.sec.buy?1:0}:{sum:1,det:1,buy:1});
   if(!sec.sum&&!sec.det&&!sec.buy)return toast('اختر قسمًا واحدًا على الأقل.','bad');
   state.busy=true;toast('جارٍ تجهيز الخطة…');
@@ -2973,6 +3019,9 @@ $app.addEventListener('click',function(e){
     case 'repMake':makeReport();break;
     case 'mrPdf':makeMatPdf();break;
     case 'planF':state.plan.f=id;render();break;
+    case 'planPer':state.plan.per=id;planSave();render();break;
+    case 'planDec':state.plan.dec=id;planSave();render();break;
+    case 'planMonth':{var q2=state.plan.ym.split('-').map(Number),d2=new Date(q2[0],q2[1]-1+(+id),1);state.plan.ym=d2.getFullYear()+'-'+pad(d2.getMonth()+1);planSave();render();break;}
     case 'planFill':planFill();break;
     case 'planClear':planClear();break;
     case 'rqAdd':state.rq.lines.push({r:'',q:'',u:'bag',bw:''});render();break;
@@ -3047,6 +3096,7 @@ function onBind(e){
   if(b==='plan.in'){planInput(t);return;}
   if(b==='plan.days'){state.plan.days=t.value;planSave();planRefresh();return;}
   if(b==='plan.q'){state.plan.q=t.value;planRefresh();return;}
+  if(b==='plan.from'||b==='plan.to'){state.plan[b.slice(5)]=t.value;planSave();planRefresh();return;}
   setPath(state,b,t.value);
   if(b==='rep.from'||b==='rep.to'){if(state.rep.pdf){state.rep.pdf=null;render();}return;}
   if(b==='mf.r'){state.mf.act=[];state.mf.bw='';state.mf.nb='';var rm=recById(t.value);if(rm){state.mf.u=rBase(rm).bu==='bag'?'bag':'kg';state.mf.b=bagById(rm.bag)?rm.bag:'';}render();return;}
